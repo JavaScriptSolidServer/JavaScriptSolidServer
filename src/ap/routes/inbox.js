@@ -8,14 +8,13 @@ import {
   saveActivity,
   addFollower,
   removeFollower,
-  acceptFollowing,
-  cacheActor,
-  getCachedActor
+  acceptFollowing
 } from '../store.js'
 import { getKeyId } from '../keys.js'
 
 /**
- * Fetch remote actor (with caching)
+ * Fetch remote actor. Not cached: an old copy would lock out a server that has
+ * changed its key.
  * @param {string} id - Actor URL
  * @param {object} log - Logger instance (optional)
  * @returns {Promise<object|null>} Actor object or null
@@ -23,8 +22,6 @@ import { getKeyId } from '../keys.js'
 async function fetchActor(id, log) {
   // Strip fragment for fetching
   const fetchUrl = id.replace(/#.*$/, '')
-  const cached = getCachedActor(id)
-  if (cached) return cached
 
   try {
     const response = await fetch(fetchUrl, {
@@ -38,9 +35,7 @@ async function fetchActor(id, log) {
       return null
     }
 
-    const actor = await response.json()
-    cacheActor(actor)
-    return actor
+    return await response.json()
   } catch (err) {
     if (log) log.error(`Actor fetch error for ${fetchUrl}: ${err.message}`)
     return null
@@ -73,9 +68,17 @@ async function verifySignature(request, body) {
   // Extract actor URL from keyId (strip fragment like #main-key)
   const actorUrl = keyId.replace(/#.*$/, '')
 
-  // Fetch the actor to get their public key
-  const remoteActor = await fetchActor(actorUrl, request.log)
-  if (!remoteActor) {
+  // Fetch the actor to get their public key. A document can claim any id, so one
+  // found elsewhere (some servers give the key its own URL) is looked up again
+  // at the id it claims, and only what is published there counts.
+  const withoutFragment = (id) => String(id).replace(/#.*$/, '')
+  let remoteActor = await fetchActor(actorUrl, request.log)
+  if (remoteActor?.id && withoutFragment(remoteActor.id) !== actorUrl) {
+    const claimed = withoutFragment(remoteActor.id)
+    remoteActor = await fetchActor(claimed, request.log)
+    if (remoteActor?.id && withoutFragment(remoteActor.id) !== claimed) remoteActor = null
+  }
+  if (!remoteActor?.id) {
     return { valid: false, reason: `Could not fetch actor: ${actorUrl}` }
   }
 
@@ -84,9 +87,14 @@ async function verifySignature(request, body) {
     return { valid: false, reason: 'Actor has no public key' }
   }
 
-  // Verify digest if present
-  const digestHeader = request.headers['digest']
-  if (digestHeader && !auth.verifyDigest(body, digestHeader)) {
+  // The signature must cover the body (through its digest), the path and the
+  // host, or it could be reused with another message or on another server.
+  const signed = (sigParts.headers || '').toLowerCase().split(' ')
+  const missing = ['(request-target)', 'host', 'digest'].filter(h => !signed.includes(h))
+  if (missing.length > 0) {
+    return { valid: false, reason: `Signature does not cover ${missing.join(', ')}` }
+  }
+  if (!auth.verifyDigest(body, request.headers['digest'])) {
     return { valid: false, reason: 'Digest mismatch' }
   }
 
@@ -100,9 +108,9 @@ async function verifySignature(request, body) {
       signature,
       method: request.method,
       path: url.pathname,
-      headers: request.headers
+      headers: { ...request.headers, host: request.hostname }
     })
-    return { valid, actor: remoteActor }
+    return valid ? { valid, actor: remoteActor } : { valid, reason: 'Signature does not match' }
   } catch (err) {
     return { valid: false, reason: `Verification error: ${err.message}` }
   }
@@ -128,12 +136,15 @@ export function createInboxHandler(config, keypair) {
       return reply.code(400).send({ error: 'Invalid JSON' })
     }
 
-    // Verify signature (log but don't reject for now - many servers have issues)
+    // Only act on what the sender has signed, and only for themselves
     const sigResult = await verifySignature(request, body)
     if (!sigResult.valid) {
       request.log.warn(`Signature verification failed: ${sigResult.reason}`)
-    } else {
-      request.log.info(`Signature verified for ${activity.actor}`)
+      return reply.code(401).send({ error: 'Invalid signature' })
+    }
+    if (activity.actor !== sigResult.actor.id) {
+      request.log.warn(`Activity from ${activity.actor} was signed by ${sigResult.actor.id}`)
+      return reply.code(403).send({ error: 'Signed by a different actor' })
     }
 
     // Validate activity
@@ -157,7 +168,7 @@ export function createInboxHandler(config, keypair) {
 
     switch (activity.type) {
       case 'Follow':
-        await handleFollow(activity, actorId, profileUrl, keypair, request.log)
+        await handleFollow(activity, sigResult.actor, actorId, profileUrl, keypair, request.log)
         break
 
       case 'Undo':
@@ -192,13 +203,7 @@ export function createInboxHandler(config, keypair) {
 /**
  * Handle Follow activity
  */
-async function handleFollow(activity, actorId, profileUrl, keypair, log) {
-  const followerActor = await fetchActor(activity.actor, log)
-  if (!followerActor) {
-    log.warn('Could not fetch follower actor')
-    return
-  }
-
+async function handleFollow(activity, followerActor, actorId, profileUrl, keypair, log) {
   // Add to followers
   addFollower(activity.actor, followerActor.inbox)
   log.info(`New follower: ${followerActor.preferredUsername || activity.actor}`)

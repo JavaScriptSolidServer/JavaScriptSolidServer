@@ -1,12 +1,14 @@
 /**
- * ActivityPub outbox: reading is public, posting needs the pod owner's login.
+ * ActivityPub. Outbox: reading is public, posting needs the pod owner's login.
+ * Inbox: a message must be signed by the actor it claims to come from.
  */
 
-import { describe, it, after, before } from 'node:test';
+import { describe, it, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert';
 import { startTestServer, stopTestServer, createTestPod } from './helpers.js';
 import { createToken } from '../src/auth/token.js';
-import { getPosts } from '../src/ap/store.js';
+import { auth } from 'microfed';
+import { getPosts, getFollowers, getActivities } from '../src/ap/store.js';
 
 const ISSUER = 'http://pod.test/';
 const STRANGER = 'https://stranger.example/profile/card.jsonld#me';
@@ -63,5 +65,129 @@ describe('ActivityPub outbox, multi-user', () => {
     const { token } = await createTestPod('alice');
     assert.strictEqual((await post(baseUrl, 'multi-user', token)).status, 403);
     assert.ok(!saved('multi-user'));
+  });
+});
+
+describe('ActivityPub inbox', () => {
+  const ALICE = 'https://remote.example/users/alice';
+  const MALLORY = 'https://mallory.example/users/mallory';
+  const TYPE = 'application/activity+json';
+  const keys = { [ALICE]: auth.generateKeypair(), [MALLORY]: auth.generateKeypair() };
+  const actorDoc = (id, keyId = `${id}#main-key`) => ({
+    id, type: 'Person', inbox: `${id}/inbox`,
+    publicKey: { id: keyId, owner: id, publicKeyPem: keys[id].publicKey }
+  });
+
+  let baseUrl;
+  let remote;    // url -> document served by the stand-in remote servers
+  let delivered; // urls JSS posted to
+  const realFetch = globalThis.fetch;
+
+  before(async () => {
+    ({ baseUrl } = await startTestServer({ activitypub: true }));
+    globalThis.fetch = async (url, init) => {
+      if (String(url).startsWith(baseUrl)) return realFetch(url, init);
+      if (init?.method === 'POST') {
+        delivered.push(String(url));
+        return new Response(null, { status: 202 });
+      }
+      const doc = remote[String(url)];
+      return doc ? Response.json(doc) : new Response('', { status: 404 });
+    };
+  });
+  after(async () => {
+    globalThis.fetch = realFetch;
+    await stopTestServer();
+  });
+  beforeEach(() => {
+    remote = { [ALICE]: actorDoc(ALICE), [MALLORY]: actorDoc(MALLORY) };
+    delivered = [];
+  });
+
+  let n = 0;
+  const message = (type, actor, object = `${baseUrl}/profile/card.jsonld#me`) =>
+    ({ id: `${actor}/activities/${++n}`, type, actor, object });
+
+  /** Send `activity`, signed by `signer` unless it is null. `change` edits the headers after signing. */
+  async function send(activity, signer, { key = keys[signer], keyId = `${signer}#main-key`, body, signedFor, change } = {}) {
+    const url = `${baseUrl}/inbox`;
+    const text = JSON.stringify(activity);
+    const headers = {
+      'Content-Type': TYPE,
+      ...(signer && auth.sign({ privateKey: key.privateKey, keyId, method: 'POST', url: signedFor || url, body: text }))
+    };
+    change?.(headers);
+    return (await fetch(url, { method: 'POST', headers, body: body ?? text })).status;
+  }
+  const follows = (actor) => getFollowers().some(f => f.actor === actor);
+  const stored = (activity) => getActivities(1000).some(a => a.id === activity.id);
+
+  it('accepts a signed follow and unfollow', async () => {
+    const follow = message('Follow', ALICE);
+    assert.strictEqual(await send(follow, ALICE), 202);
+    assert.ok(follows(ALICE));
+    assert.ok(stored(follow));
+    assert.deepStrictEqual(delivered, [`${ALICE}/inbox`]);
+    assert.strictEqual(await send(message('Undo', ALICE, follow), ALICE), 202);
+    assert.ok(!follows(ALICE));
+  });
+
+  it('accepts a key that has its own URL', async () => {
+    const keyId = `${ALICE}/main-key`;
+    remote[ALICE] = remote[keyId] = actorDoc(ALICE, keyId);
+    assert.strictEqual(await send(message('Like', ALICE), ALICE, { keyId }), 202);
+  });
+
+  it('accepts a sender that has changed its key', async () => {
+    assert.strictEqual(await send(message('Like', ALICE), ALICE), 202);
+    const key = auth.generateKeypair();
+    remote[ALICE].publicKey.publicKeyPem = key.publicKey;
+    assert.strictEqual(await send(message('Like', ALICE), ALICE, { key }), 202);
+    assert.strictEqual(await send(message('Like', ALICE), ALICE), 401, 'the old key no longer works');
+  });
+
+  for (const [label, signer, options] of [
+    ['no signature', null],
+    ['an unreadable signature', ALICE, { change: h => { h.Signature = 'nonsense'; } }],
+    ['the wrong key', ALICE, { key: keys[MALLORY] }],
+    ['a body changed after signing', ALICE, { body: JSON.stringify({ type: 'Follow', actor: ALICE, id: 'changed' }) }],
+    ['a signature that does not cover the body', ALICE, {
+      change: h => { delete h.Digest; h.Signature = h.Signature.replace(' digest"', '"'); }
+    }],
+    ['a signature made for another server', ALICE, { signedFor: 'https://other.example/inbox' }]
+  ]) {
+    it(`refuses ${label}, and stores nothing`, async () => {
+      const follow = message('Follow', ALICE);
+      assert.strictEqual(await send(follow, signer, options), 401);
+      assert.ok(!follows(ALICE));
+      assert.ok(!stored(follow));
+      assert.deepStrictEqual(delivered, []);
+    });
+  }
+
+  it('refuses a validly signed message without a digest', async () => {
+    // Signed over everything but the body, so the body could be swapped.
+    const follow = message('Follow', ALICE);
+    const headers = auth.sign({ privateKey: keys[ALICE].privateKey, keyId: `${ALICE}#main-key`, method: 'POST', url: `${baseUrl}/inbox` });
+    const res = await fetch(`${baseUrl}/inbox`, {
+      method: 'POST', headers: { ...headers, 'Content-Type': TYPE }, body: JSON.stringify(follow)
+    });
+    assert.strictEqual(res.status, 401);
+    assert.ok(!stored(follow));
+  });
+
+  it('refuses a message signed by someone else', async () => {
+    const follow = message('Follow', ALICE);
+    assert.strictEqual(await send(follow, MALLORY), 403);
+    assert.ok(!follows(ALICE));
+    assert.ok(!stored(follow));
+  });
+
+  it('refuses a key document that claims to be another actor', async () => {
+    remote[MALLORY] = { ...actorDoc(MALLORY), id: ALICE };
+    const follow = message('Follow', ALICE);
+    assert.strictEqual(await send(follow, MALLORY), 401);
+    assert.ok(!follows(ALICE));
+    assert.strictEqual(await send(message('Like', ALICE), ALICE), 202, 'the real one still works');
   });
 });
