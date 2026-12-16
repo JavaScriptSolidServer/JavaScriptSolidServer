@@ -161,6 +161,9 @@ export function createServer(options = {}) {
       ? null
       : rawSingleUserName;
   const singleUserPassword = options.singleUserPassword ?? null;
+  // remoteStorage serves single-user pods only (#667). The routes and the
+  // WebFinger link must agree on this name; apUsername can differ.
+  const remoteStorageUser = singleUser ? (singleUserName || 'me') : null;
   // Default storage quota per pod (50MB default, 0 = unlimited)
   const defaultQuota = options.defaultQuota ?? 50 * 1024 * 1024;
   // WebID-TLS client certificate authentication is OFF by default
@@ -502,7 +505,7 @@ export function createServer(options = {}) {
       displayName: apDisplayName,
       summary: apSummary,
       nostrPubkey: apNostrPubkey,
-      remoteStorage: singleUser
+      remoteStorageUser
     });
   }
 
@@ -510,9 +513,9 @@ export function createServer(options = {}) {
   // data root, so they need a single owner: single-user mode only (#667).
   // Per-user storage for multi-user servers is tracked in #163.
   let ownerWebId = null; // set by the single-user onReady hook below
-  if (singleUser) {
+  if (remoteStorageUser) {
     fastify.register(remoteStoragePlugin, {
-      username: singleUserName || 'me',
+      username: remoteStorageUser,
       getOwnerWebId: () => ownerWebId
     });
   }

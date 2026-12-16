@@ -54,10 +54,11 @@ for (const [label, singleUserName, user, owner] of [
       assert.strictEqual((await fetch(url)).status, 401);
     });
 
-    it('advertises remoteStorage in WebFinger', async () => {
+    it('advertises a working storage URL in WebFinger', async () => {
       const { origin, host } = new URL(url);
       const res = await fetch(`${origin}/.well-known/webfinger?resource=acct:me@${host}`);
-      assert.ok((await res.json()).links.some(l => l.rel === RS_REL));
+      const link = (await res.json()).links.find(l => l.rel === RS_REL);
+      assert.strictEqual((await fetch(link.href, { headers: bearer(owner) })).status, 200);
     });
   });
 }

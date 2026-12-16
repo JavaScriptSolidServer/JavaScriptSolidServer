@@ -25,7 +25,8 @@ export function getActorHandler() { return sharedActorHandler }
  * @param {string} options.displayName - Display name
  * @param {string} options.summary - Bio/description
  * @param {string} options.nostrPubkey - Nostr public key (hex) for identity linking
- * @param {boolean} options.remoteStorage - Advertise remoteStorage in WebFinger
+ * @param {string|null} options.remoteStorageUser - Username in the /storage/:user/
+ *   link advertised in WebFinger; null advertises no link
  */
 export async function activityPubPlugin(fastify, options = {}) {
   // Initialize storage and keypair
@@ -39,7 +40,7 @@ export async function activityPubPlugin(fastify, options = {}) {
     displayName: options.displayName || options.username || 'Anonymous',
     summary: options.summary || '',
     nostrPubkey: options.nostrPubkey || null,
-    remoteStorage: options.remoteStorage === true
+    remoteStorageUser: options.remoteStorageUser || null
   }
 
   // Decorate fastify with AP config
@@ -111,10 +112,10 @@ export async function activityPubPlugin(fastify, options = {}) {
     )
 
     // Add remoteStorage link relation (single-user mode only, #667)
-    if (config.remoteStorage) {
+    if (config.remoteStorageUser) {
       response.links.push({
         rel: 'http://tools.ietf.org/id/draft-dejong-remotestorage',
-        href: `${baseUrl}/storage/${config.username}/`,
+        href: `${baseUrl}/storage/${config.remoteStorageUser}/`,
         properties: {
           'http://remotestorage.io/spec/version': 'draft-dejong-remotestorage-22',
           'http://tools.ietf.org/html/rfc6749#section-4.2': `${baseUrl}/oauth/authorize`,
