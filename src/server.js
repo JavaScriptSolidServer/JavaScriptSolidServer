@@ -820,13 +820,26 @@ export function createServer(options = {}) {
       request.appPathExempt = true;
       return;
     }
-    if (request.url === '/.pods' ||
+    // The built-in exemptions below are for requests with their own route.
+    // One that matched the LDP wildcard instead goes to pod storage, so it
+    // gets the WAC check like any other resource (#670).
+    const reachesStorage = request.routeOptions.url === '/*';
+    const isRead = request.method === 'GET' || request.method === 'HEAD';
+    const isMashlibPath = mashlibPaths.some(p => request.url === p || request.url.startsWith(p + '.'));
+    const isWellKnown = request.url.startsWith('/.well-known/');
+    // Files under /.well-known/ and mashlib's own files are public to read.
+    if (reachesStorage && isRead && (isWellKnown || isMashlibPath)) return;
+    const isIdpPath = request.url === '/idp' || request.url.startsWith('/idp/') || request.url.startsWith('/idp?');
+    if (reachesStorage && idpEnabled && isIdpPath) {
+      request.appPathExempt = true;
+      return;
+    }
+    if (request.method === 'OPTIONS') return;
+    if (!reachesStorage && (
+        request.url === '/.pods' ||
         request.url === '/.notifications' ||
-        request.method === 'OPTIONS' ||
-        request.url === '/idp' ||
-        request.url.startsWith('/idp/') ||
-        request.url.startsWith('/idp?') ||
-        request.url.startsWith('/.well-known/') ||
+        isIdpPath ||
+        isWellKnown ||
         (nostrEnabled && request.url.startsWith(nostrPath)) ||
         (gitEnabled && isGitRequest(request.url)) ||
         (corsProxyEnabled && isCorsProxyRequest(request.url.split('?')[0])) ||
@@ -838,7 +851,7 @@ export function createServer(options = {}) {
         (webrtcEnabled && (request.url === webrtcPath || request.url.startsWith(webrtcPath + '?'))) ||
         (terminalEnabled && (request.url === '/.terminal' || request.url.startsWith('/.terminal?'))) ||
         (tunnelEnabled && (request.url === tunnelPath || request.url.startsWith(tunnelPath + '?') || request.url.startsWith('/tunnel/'))) ||
-        mashlibPaths.some(p => request.url === p || request.url.startsWith(p + '.'))) {
+        isMashlibPath)) {
       return;
     }
 
