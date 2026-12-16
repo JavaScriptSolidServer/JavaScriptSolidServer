@@ -120,7 +120,8 @@ export const defaults = {
 
   // Proxies whose X-Forwarded-* headers are believed (#356): 'loopback',
   // a comma-separated list of addresses/CIDRs, a hop count, true or false
-  trustProxy: 'loopback',
+  // The default is this machine and private networks (#675).
+  trustProxy: 'loopback, linklocal, uniquelocal',
 
   // Public mode - skip WAC, allow unauthenticated access
   public: false,
