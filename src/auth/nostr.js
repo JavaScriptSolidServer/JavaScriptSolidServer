@@ -417,10 +417,10 @@ export async function verifyNostrAuth(request) {
   }
 
   // Third lookup: external did:nostr DID-document resolver. Fetches
-  // a DID doc from the configured external resolver (nostr.social) and
+  // a DID doc from the configured external resolver (default nostr.social) and
   // checks bidirectional alsoKnownAs ↔ WebID linking. Used only for
   // cross-pod identities (the local case is handled above).
-  const resolvedWebId = await resolveDidNostrToWebId(event.pubkey);
+  const resolvedWebId = await resolveDidNostrToWebId(event.pubkey, request.server?.didNostrResolver);
   if (resolvedWebId) {
     return { webId: resolvedWebId, error: null };
   }

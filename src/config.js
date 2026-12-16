@@ -86,6 +86,9 @@ export const defaults = {
   apSummary: null,
   apNostrPubkey: null,
 
+  // Where did:nostr documents are looked up; null means nostr.social (#665)
+  didNostrResolver: null,
+
   // Invite-only registration
   inviteOnly: false,
 
@@ -201,6 +204,7 @@ const envMap = {
   JSS_AP_DISPLAY_NAME: 'apDisplayName',
   JSS_AP_SUMMARY: 'apSummary',
   JSS_AP_NOSTR_PUBKEY: 'apNostrPubkey',
+  JSS_DID_NOSTR_RESOLVER: 'didNostrResolver',
   JSS_INVITE_ONLY: 'inviteOnly',
   JSS_SINGLE_USER: 'singleUser',
   JSS_SINGLE_USER_NAME: 'singleUserName',

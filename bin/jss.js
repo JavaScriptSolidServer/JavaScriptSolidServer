@@ -134,6 +134,7 @@ program
   .option('--ap-display-name <name>', 'ActivityPub display name')
   .option('--ap-summary <text>', 'ActivityPub bio/summary')
   .option('--ap-nostr-pubkey <hex>', 'Nostr pubkey for identity linking')
+  .option('--did-nostr-resolver <url>', 'Where to look up the WebID for a Nostr key, as <url>/<pubkey>.json (default: https://nostr.social/.well-known/did/nostr)')
   .option('--write-rate-limit <n>', 'Writes allowed per client address per minute, per method (default 600, 0 = no limit)')
   .option('--pod-rate-limit <n>', 'Sign-up requests allowed per client address per hour, on POST /.pods and on the registration form (default 5, 0 = no limit)')
   .option('--trust-proxy <value>', 'Proxies whose X-Forwarded-* headers are believed: addresses/CIDRs, a hop count, true or false (default: this machine and private networks)')
@@ -268,6 +269,7 @@ program
         apDisplayName: config.apDisplayName,
         apSummary: config.apSummary,
         apNostrPubkey: config.apNostrPubkey,
+        didNostrResolver: config.didNostrResolver,
         inviteOnly: config.inviteOnly,
         writeRateLimit: config.writeRateLimit,
         podRateLimit: config.podRateLimit,
