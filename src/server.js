@@ -365,7 +365,11 @@ export function createServer(options = {}) {
   // read by the NIP-98 verifier: the lenient git rules apply only while git is on (#643)
   fastify.decorate('gitEnabled', gitEnabled);
   // read by the NIP-98 verifier: the name this server was configured with (#666)
-  fastify.decorate('publicHost', hostnameOf(options.publicHost));
+  const publicHost = hostnameOf(options.publicHost);
+  if (options.publicHost && !publicHost) {
+    console.warn(`Warning: cannot read '${options.publicHost}' as this server's address, so Nostr logins signed for other servers are not refused.`);
+  }
+  fastify.decorate('publicHost', publicHost);
   fastify.decorateRequest('subdomainsEnabled', null);
   fastify.decorateRequest('baseDomain', null);
   fastify.decorateRequest('podName', null);

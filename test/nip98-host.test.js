@@ -68,6 +68,15 @@ describe('NIP-98 events are held to the configured host (#666)', () => {
     });
   }
 
+  it('warns when the configured host cannot be read', async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const warnings = () => warn.mock.calls.filter(c => /cannot read/.test(c.arguments[0])).length;
+    await status('pod.example', `https://pod.example${PATH}`);
+    assert.strictEqual(warnings(), 0);
+    await status('pod example', `https://pod.example${PATH}`);
+    assert.strictEqual(warnings(), 1);
+  });
+
   it('accepts any matching host when none is configured', async () => {
     assert.strictEqual(await status(undefined, `https://pod.example${PATH}`), ACCEPTED);
   });
