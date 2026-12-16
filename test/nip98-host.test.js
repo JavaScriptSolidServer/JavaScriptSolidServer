@@ -61,6 +61,13 @@ describe('NIP-98 events are held to the configured host (#666)', () => {
     });
   }
 
+  for (const written of ['Pod.Example', 'pod.example:8443', 'https://pod.example/']) {
+    it(`understands the configured host written as ${written}`, async () => {
+      assert.strictEqual(await status(written, `https://pod.example${PATH}`), ACCEPTED);
+      assert.strictEqual(await status(written, `https://other.example${PATH}`), REFUSED);
+    });
+  }
+
   it('accepts any matching host when none is configured', async () => {
     assert.strictEqual(await status(undefined, `https://pod.example${PATH}`), ACCEPTED);
   });
