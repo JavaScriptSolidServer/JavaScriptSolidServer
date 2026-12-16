@@ -140,6 +140,25 @@ describe('invite codes', () => {
     assert.strictEqual((await listInvites()).length, before + 10);
   });
 
+  it('keeps the invites file private', { skip: process.platform === 'win32' }, async () => {
+    const file = './data/.server/invites.json';
+    const mode = async () => ((await fs.stat(file)).mode & 0o777).toString(8);
+    await fs.remove(file);
+    const { code } = await createInvite();
+    assert.strictEqual(await mode(), '600', 'a new file');
+    // An operator's own choice survives every kind of write.
+    for (const chosen of [0o600, 0o640]) {
+      await fs.chmod(file, chosen);
+      for (const write of [() => createInvite(), () => consumeInvite(code), () => releaseInvite(code)]) {
+        await write();
+        assert.strictEqual(await mode(), chosen.toString(8));
+      }
+    }
+    await revokeInvite(code);
+    assert.strictEqual(await mode(), '640');
+    assert.deepStrictEqual((await fs.readdir('./data/.server')).filter(f => f !== 'invites.json'), []);
+  });
+
   it('the CLI makes codes that work, with --uses (#304)', async () => {
     const { stdout } = await promisify(execFile)(process.execPath, ['bin/jss.js', 'invite', 'create', '--uses', '2', '-r', './data']);
     const code = stdout.match(/invite code: (\w+)/)[1];
