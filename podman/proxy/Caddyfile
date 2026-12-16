@@ -9,29 +9,14 @@
 #
 # What Caddy does for JSS out of the box:
 # - Passes the original Host header and adds X-Forwarded-For/-Proto/-Host.
-#   JSS runs Fastify with trustProxy enabled, so it sees https and the public
-#   host name (e.g. Updates-Via becomes wss://<host>/.notifications).
+#   JSS believes these only from the addresses in JSS_TRUST_PROXY (set in
+#   profiles/internet.yaml). With it, JSS sees https, the public host name and
+#   visitors' real addresses.
 # - Proxies WebSocket upgrades (Solid notifications) with no extra config.
 # JSS_IDP_ISSUER in the active profile must still equal the public URL exactly.
 
 # Shared rules for every JSS site below.
 (jss) {
-	# JSS's always-on remoteStorage endpoint (/storage/me/...) lets ANY
-	# logged-in account read and write every pod's files, bypassing WAC.
-	# There's no setting to turn it off in 0.0.224, so block it here.
-	@remotestorage path /storage /storage/*
-	respond @remotestorage 404
-
-	# POST /.pods creates accounts. In 0.0.224 it ignores JSS_INVITE_ONLY (and
-	# its per-IP limit isn't enforced), so anyone could sign up through it.
-	# Block it publicly; create accounts on this host against
-	# http://localhost:4443 (make create-pod), which doesn't go through Caddy.
-	@createpod {
-		method POST
-		path /.pods /.pods/*
-	}
-	respond @createpod "Account creation is disabled on this server." 403
-
 	reverse_proxy 127.0.0.1:4443
 }
 
@@ -47,7 +32,8 @@ CHANGE-ME.example.com {
 # root certificate (/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt)
 # on other devices. Set JSS_IDP_ISSUER to https://CHANGE-ME.local/ in your
 # lan profile, and keep JSS bound to 127.0.0.1 (make up PROFILE=local) so the
-# plain-http port isn't exposed. Uncomment to use:
+# plain-http port isn't exposed. Also copy JSS_TRUST_PROXY from
+# profiles/internet.yaml. Uncomment to use:
 #
 # CHANGE-ME.local {
 # 	tls internal

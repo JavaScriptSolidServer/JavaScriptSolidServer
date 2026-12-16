@@ -7,13 +7,19 @@
 # domain, the same name as in the Caddyfile. Keep the trailing slash.
 #
 # Security:
-# - JSS_INVITE_ONLY: the IdP sign-up form needs an invite code (create them
-#   with `make shell`, then `jss invite --help`). It does NOT cover the
-#   POST /.pods API, so the Caddyfile blocks that with 403. Create accounts
-#   on this host with `make create-pod` (talks to localhost:4443 directly).
-# - remoteStorage (/storage/me/...) is always on in JSS 0.0.224 and has no env
-#   var to disable it. It lets any logged-in account bypass WAC, so the
-#   Caddyfile blocks /storage/*. Never expose port 4443 directly.
+# - JSS_INVITE_ONLY: creating an account, on the sign-up form or through
+#   POST /.pods, needs an invite code. Create one with `make shell`, then
+#   `jss invite create`. `make create-pod` does this for you.
+#   Give it the public URL, which becomes part of the new WebID:
+#   JSS_URL=https://CHANGE-ME.example.com make create-pod NAME=billy
+# - JSS_TRUST_PROXY: Caddy runs on the host, so JSS sees its requests coming
+#   from Podman's network, not from loopback. Without this, every visitor is
+#   logged (and rate limited) as one 10.89.0.x address. It is the whole network
+#   because the address changes each time the pod starts. If yours differs, use
+#   the subnet shown by: podman network inspect podman-default-kube-network
+#   To see visitors' addresses in `make logs`, set JSS_LOG_LEVEL to "info".
+# - Never expose port 4443 directly: direct clients would also appear to come
+#   from that network, and could fake their address.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -23,6 +29,7 @@ data:
   JSS_IDP_ISSUER: "https://CHANGE-ME.example.com/"
   JSS_MULTIUSER: "true"
   JSS_INVITE_ONLY: "true"
+  JSS_TRUST_PROXY: "10.89.0.0/24"
   JSS_CONNEG: "true"
   JSS_NOTIFICATIONS: "true"
   JSS_LOG_LEVEL: "warn"

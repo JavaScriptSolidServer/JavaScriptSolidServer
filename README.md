@@ -204,7 +204,7 @@ as `jss/`, `profiles/` and `jss.yaml`, so they fail from anywhere else.
 | `profiles/internet.yaml` | ConfigMap for a public HTTPS domain behind Caddy, invite-only |
 | `profiles/*.local.yaml` | Your machine-specific copies of the profiles (gitignored, used automatically) |
 | `proxy/Caddyfile` | Host-side Caddy reverse proxy (internet site, LAN `tls internal` example) |
-| `scripts/create-pod.sh` | Create a pod with a generated password, saving the login outside the repo |
+| `scripts/create-pod.sh` | Create a pod with a generated password (and an invite code if invite-only), saving the login outside the repo |
 | `scripts/grant-webid.sh` | Grant a WebID access to a container, keeping existing ACL rules |
 | `Makefile` | Build / run / inspect / reset commands |
 
