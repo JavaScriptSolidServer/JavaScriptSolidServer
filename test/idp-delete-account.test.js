@@ -57,6 +57,7 @@ describe('DELETE /idp/account — self-delete', () => {
     const port = await getAvailablePort();
     baseUrl = `http://${TEST_HOST}:${port}`;
     server = createServer({
+      rateLimit: false,
       logger: false,
       root: DATA_DIR,
       idp: true,
@@ -282,6 +283,7 @@ describe('GET/POST /idp/account/delete — HTML form (#392)', () => {
     const port = await getAvailablePort();
     baseUrl = `http://${TEST_HOST}:${port}`;
     server = createServer({
+      rateLimit: false,
       logger: false,
       root: DATA_DIR,
       idp: true,
@@ -512,6 +514,7 @@ describe('GET/POST /idp/account/delete — single-user mode renders disabled mes
     const port = await getAvailablePort();
     baseUrl = `http://${TEST_HOST}:${port}`;
     server = createServer({
+      rateLimit: false,
       logger: false,
       root: DATA_DIR,
       idp: true,
@@ -586,6 +589,7 @@ describe('DELETE /idp/account — single-user mode', () => {
     const port = await getAvailablePort();
     baseUrl = `http://${TEST_HOST}:${port}`;
     server = createServer({
+      rateLimit: false,
       logger: false,
       root: DATA_DIR,
       idp: true,

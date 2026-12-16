@@ -37,6 +37,7 @@ describe('Identity Provider', () => {
     baseUrl = `http://${TEST_HOST}:${port}`;
 
     server = createServer({
+      rateLimit: false,
       logger: false,
       root: DATA_DIR,
       idp: true,
@@ -431,6 +432,7 @@ describe('Identity Provider - Subdomain mode register validation', () => {
     baseUrl = `http://${TEST_HOST}:${port}`;
 
     server = createServer({
+      rateLimit: false,
       logger: false,
       root: SUBDOMAIN_DATA_DIR,
       idp: true,
@@ -489,6 +491,7 @@ describe('Identity Provider - Single-user mode landing', () => {
     baseUrl = `http://${TEST_HOST}:${port}`;
 
     server = createServer({
+      rateLimit: false,
       logger: false,
       root: SINGLE_USER_DATA_DIR,
       idp: true,
@@ -542,6 +545,7 @@ describe('Identity Provider - Root pod type index ACLs', () => {
     baseUrl = `http://${TEST_HOST}:${port}`;
 
     server = createServer({
+      rateLimit: false,
       logger: false,
       root: ROOT_POD_DATA_DIR,
       idp: true,
@@ -592,6 +596,7 @@ describe('Single-user default — root pod (#348)', () => {
     baseUrl = `http://${TEST_HOST}:${port}`;
 
     server = createServer({
+      rateLimit: false,
       logger: false,
       root: DEFAULT_DATA_DIR,
       idp: true,
@@ -666,6 +671,7 @@ describe('Identity Provider - Accounts', () => {
     accountsUrl = `http://${TEST_HOST}:${port}`;
 
     server = createServer({
+      rateLimit: false,
       logger: false,
       root: ACCOUNTS_DATA_DIR,
       idp: true,
@@ -748,6 +754,7 @@ describe('Identity Provider - Credentials Endpoint', () => {
     credsUrl = `http://${TEST_HOST}:${port}`;
 
     server = createServer({
+      rateLimit: false,
       logger: false,
       idp: true,
       idpIssuer: credsUrl,
@@ -949,6 +956,7 @@ describe('Identity Provider — single-user password seeding (#323)', () => {
     const port = await getAvailablePort();
     const baseUrl = `http://${TEST_HOST}:${port}`;
     const server = createServer({
+      rateLimit: false,
       logger: false,
       root: dir,
       idp: true,
@@ -984,6 +992,7 @@ describe('Identity Provider — single-user password seeding (#323)', () => {
     const port = await getAvailablePort();
     const baseUrl = `http://${TEST_HOST}:${port}`;
     const server = createServer({
+      rateLimit: false,
       logger: false,
       root: dir,
       idp: true,
@@ -1015,6 +1024,7 @@ describe('Identity Provider — single-user password seeding (#323)', () => {
     const baseUrl = `http://${TEST_HOST}:${port}`;
     const startOnce = async () => {
       const s = createServer({
+        rateLimit: false,
         logger: false,
         root: dir,
         idp: true,
@@ -1061,6 +1071,7 @@ describe('Identity Provider — single-user password seeding (#323)', () => {
     const port = await getAvailablePort();
     const baseUrl = `http://${TEST_HOST}:${port}`;
     const server = createServer({
+      rateLimit: false,
       logger: false,
       root: dir,
       idp: true,
@@ -1091,6 +1102,7 @@ describe('Identity Provider — single-user password seeding (#323)', () => {
     await fs.ensureDir(dir);
     const port = await getAvailablePort();
     const server = createServer({
+      rateLimit: false,
       logger: false,
       root: dir,
       idp: false,

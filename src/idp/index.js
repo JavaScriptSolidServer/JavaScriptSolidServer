@@ -37,6 +37,8 @@ import { landingPage, accountDeletePage } from './views.js';
  * @param {FastifyInstance} fastify
  * @param {object} options
  * @param {string} options.issuer - The issuer URL
+ * @param {number} [options.registerRateLimit=5] - POST /idp/register requests
+ *   allowed per client address per hour; 0 = no limit
  * @param {boolean} [options.inviteOnly=false] - If true, /idp/register
  *   requires a valid invite code; public registration is disabled.
  * @param {boolean} [options.singleUser=false] - Single-user mode.
@@ -51,7 +53,7 @@ import { landingPage, accountDeletePage } from './views.js';
  *   purposes. Defaults to 'unknown' inside the export handler.
  */
 export async function idpPlugin(fastify, options) {
-  const { issuer, inviteOnly = false, singleUser = false, singleUserName = null, jssVersion } = options;
+  const { issuer, inviteOnly = false, singleUser = false, singleUserName = null, jssVersion, registerRateLimit = 5 } = options;
 
   if (!issuer) {
     throw new Error('IdP requires issuer URL');
@@ -450,8 +452,8 @@ export async function idpPlugin(fastify, options) {
     // Registration - rate limited to prevent spam accounts
     fastify.post('/idp/register', {
       config: {
-        rateLimit: {
-          max: 5,
+        rateLimit: registerRateLimit > 0 && {
+          max: registerRateLimit,
           timeWindow: '1 hour',
           keyGenerator: (request) => request.ip
         }
