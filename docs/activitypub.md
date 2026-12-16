@@ -13,7 +13,7 @@ jss start --activitypub --ap-username alice --ap-display-name "Alice" --ap-summa
 | `/.well-known/webfinger` | Actor discovery (Mastodon searches here) |
 | `/.well-known/nodeinfo` | NodeInfo discovery |
 | `/profile/card` | Actor (returns JSON-LD when `Accept: application/activity+json`) |
-| `/inbox` | Shared inbox for receiving activities |
+| `/inbox` | Shared inbox for receiving activities, which must be signed by their sender |
 | `/profile/card/inbox` | Personal inbox |
 | `/profile/card/outbox` | User's activities. Anyone can read them; posting needs `--single-user` and the pod owner's login |
 | `/profile/card/followers` | Followers collection |

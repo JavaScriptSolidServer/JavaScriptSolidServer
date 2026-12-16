@@ -47,13 +47,6 @@ const SCHEMA = `
     in_reply_to TEXT,
     published TEXT DEFAULT CURRENT_TIMESTAMP
   );
-
-  -- Known actors (cache)
-  CREATE TABLE IF NOT EXISTS actors (
-    id TEXT PRIMARY KEY,
-    data TEXT NOT NULL,
-    fetched_at TEXT DEFAULT CURRENT_TIMESTAMP
-  );
 `
 
 /**
@@ -238,20 +231,6 @@ export function getPostCount() {
   return row ? row.count : 0
 }
 
-// Actor cache
-
-export function cacheActor(actor) {
-  runStmt(
-    "INSERT OR REPLACE INTO actors (id, data, fetched_at) VALUES (?, ?, datetime('now'))",
-    [actor.id, JSON.stringify(actor)]
-  )
-}
-
-export function getCachedActor(id) {
-  const row = getOne('SELECT * FROM actors WHERE id = ?', [id])
-  return row ? JSON.parse(row.data) : null
-}
-
 export default {
   initStore,
   getStore,
@@ -270,7 +249,5 @@ export default {
   savePost,
   getPosts,
   getPost,
-  getPostCount,
-  cacheActor,
-  getCachedActor
+  getPostCount
 }
