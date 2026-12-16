@@ -7,6 +7,7 @@
 import { outbox } from 'microfed'
 import { getPosts, savePost, getFollowerInboxes } from '../store.js'
 import { randomUUID } from 'crypto'
+import { getWebIdFromRequestAsync } from '../../auth/token.js'
 
 /**
  * Create outbox handler
@@ -60,6 +61,16 @@ export function createOutboxHandler(config, keypair) {
  */
 export function createOutboxPostHandler(config, keypair) {
   return async (request, reply) => {
+    // This route skips WAC, and a post goes out under the owner's name, so only
+    // the owner gets in. An unknown owner refuses everyone.
+    const { webId, error } = await getWebIdFromRequestAsync(request)
+    if (!webId) {
+      return reply.code(401).header('WWW-Authenticate', 'Bearer').send({ error: error || 'Unauthorized' })
+    }
+    if (webId !== config.getOwnerWebId()) {
+      return reply.code(403).send({ error: 'Only the pod owner can post' })
+    }
+
     const protocol = request.headers['x-forwarded-proto'] || request.protocol
     const host = request.headers['x-forwarded-host'] || request.hostname
     const baseUrl = `${protocol}://${host}`

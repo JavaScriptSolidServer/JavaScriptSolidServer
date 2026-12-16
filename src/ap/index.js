@@ -27,6 +27,8 @@ export function getActorHandler() { return sharedActorHandler }
  * @param {string} options.nostrPubkey - Nostr public key (hex) for identity linking
  * @param {string|null} options.remoteStorageUser - Username in the /storage/:user/
  *   link advertised in WebFinger; null advertises no link
+ * @param {() => string|null} options.getOwnerWebId - Returns the WebID allowed to
+ *   post to the outbox. Read per request: it is only known once the server is ready.
  */
 export async function activityPubPlugin(fastify, options = {}) {
   // Initialize storage and keypair
@@ -40,7 +42,8 @@ export async function activityPubPlugin(fastify, options = {}) {
     displayName: options.displayName || options.username || 'Anonymous',
     summary: options.summary || '',
     nostrPubkey: options.nostrPubkey || null,
-    remoteStorageUser: options.remoteStorageUser || null
+    remoteStorageUser: options.remoteStorageUser || null,
+    getOwnerWebId: options.getOwnerWebId || (() => null)
   }
 
   // Decorate fastify with AP config
