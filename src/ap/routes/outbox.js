@@ -4,9 +4,9 @@
  * Accepts POST to create new posts and deliver to followers
  */
 
-import { outbox } from 'microfed'
 import { getPosts, savePost, getFollowerInboxes } from '../store.js'
 import { randomUUID } from 'crypto'
+import { deliver } from '../deliver.js'
 import { getWebIdFromRequestAsync } from '../../auth/token.js'
 
 /**
@@ -132,7 +132,7 @@ export function createOutboxPostHandler(config, keypair) {
     const keyId = `${profileUrl}#main-key`
     const deliveryResults = await Promise.allSettled(
       inboxes.map(inbox =>
-        outbox.send({
+        deliver({
           activity,
           inbox,
           privateKey: keypair.privateKey,
