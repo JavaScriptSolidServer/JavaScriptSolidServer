@@ -136,7 +136,7 @@ program
   .option('--ap-nostr-pubkey <hex>', 'Nostr pubkey for identity linking')
   .option('--write-rate-limit <n>', 'Writes allowed per client address per minute, per method (default 600, 0 = no limit)')
   .option('--pod-rate-limit <n>', 'Sign-up requests allowed per client address per hour, on POST /.pods and on the registration form (default 5, 0 = no limit)')
-  .option('--trust-proxy <value>', 'Proxies whose X-Forwarded-* headers are believed: loopback (default), addresses/CIDRs, a hop count, true or false')
+  .option('--trust-proxy <value>', 'Proxies whose X-Forwarded-* headers are believed: addresses/CIDRs, a hop count, true or false (default: this machine and private networks)')
   .option('--invite-only', 'Require invite code for registration')
   .option('--no-invite-only', 'Allow open registration')
   .option('--single-user', 'Single-user mode (creates pod on startup, disables registration)')

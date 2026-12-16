@@ -109,6 +109,25 @@ describe('rate limits, client address', () => {
     assert.deepStrictEqual(await statusesWithRotatingAddress(), [401, 401, 401, 429, 429]);
   });
 
+  it('works on localhost, a LAN and in a container without a setting (#675)', async (t) => {
+    const { server } = await startTestServer({ rateLimit: true, writeRateLimit: 1 });
+    t.after(stopTestServer);
+    const put = async (remoteAddress, visitor) => (await server.inject({
+      method: 'PUT', url: '/x.txt', payload: 'x', remoteAddress,
+      headers: visitor ? { 'x-forwarded-for': visitor } : {}
+    })).statusCode;
+    let n = 0;
+    for (const proxy of ['127.0.0.1', '::1', '192.168.1.5', '10.0.2.100', '172.17.0.1']) {
+      // Two visitors behind the proxy each get their own limit.
+      const visitors = [`203.0.113.${++n}`, `203.0.113.${++n}`];
+      assert.deepStrictEqual([await put(proxy, visitors[0]), await put(proxy, visitors[1]), await put(proxy, visitors[0])], [401, 401, 429], proxy);
+      // And without a proxy, the address itself is what counts.
+      assert.deepStrictEqual([await put(proxy), await put(proxy)], [401, 429], proxy);
+    }
+    // From the internet, a made-up address gains nothing.
+    assert.deepStrictEqual([await put('198.18.0.1', '1.1.1.1'), await put('198.18.0.1', '2.2.2.2')], [401, 429]);
+  });
+
   it('with no trusted proxy, ignores X-Forwarded-For', async () => {
     assert.deepStrictEqual(await statusesWithRotatingAddress({ trustProxy: false }), [401, 401, 401, 429, 429]);
   });
@@ -141,14 +160,14 @@ describe('rate limits, settings', () => {
 
   it('defaults and parses values', async () => {
     const config = await loadConfig({}, null);
-    assert.deepStrictEqual([config.writeRateLimit, config.podRateLimit, config.trustProxy], [600, 5, 'loopback']);
+    assert.deepStrictEqual([config.writeRateLimit, config.podRateLimit, config.trustProxy], [600, 5, 'loopback, linklocal, uniquelocal']);
     assert.strictEqual(parseRateLimit(undefined, 'writeRateLimit'), 600);
     assert.strictEqual(parseRateLimit('50', 'writeRateLimit'), 50);
     assert.strictEqual(parseRateLimit('0', 'podRateLimit'), 0);
     for (const bad of ['', 'lots', '-1', '1.5', -1, NaN, true]) {
       assert.throws(() => parseRateLimit(bad, 'writeRateLimit'), /Invalid writeRateLimit/, String(bad));
     }
-    assert.strictEqual(parseTrustProxy(undefined), 'loopback');
+    assert.strictEqual(parseTrustProxy(undefined), 'loopback, linklocal, uniquelocal');
     assert.strictEqual(parseTrustProxy('true'), true);
     assert.strictEqual(parseTrustProxy('false'), false);
     assert.strictEqual(parseTrustProxy('1'), 1);
