@@ -134,8 +134,19 @@ describe('ActivityPub inbox', () => {
 
   it('accepts a key that has its own URL', async () => {
     const keyId = `${ALICE}/main-key`;
-    remote[ALICE] = remote[keyId] = actorDoc(ALICE, keyId);
-    assert.strictEqual(await send(message('Like', ALICE), ALICE, { keyId }), 202);
+    remote[ALICE] = actorDoc(ALICE, keyId);
+    // Servers answer there with the actor, or with just the key.
+    for (const doc of [remote[ALICE], remote[ALICE].publicKey]) {
+      remote[keyId] = doc;
+      assert.strictEqual(await send(message('Like', ALICE), ALICE, { keyId }), 202);
+    }
+  });
+
+  it('refuses a key that names an owner who does not publish it', async () => {
+    const keyId = `${MALLORY}/main-key`;
+    remote[keyId] = { ...actorDoc(MALLORY, keyId).publicKey, owner: ALICE };
+    assert.strictEqual(await send(message('Follow', ALICE), MALLORY, { keyId }), 401);
+    assert.ok(!follows(ALICE));
   });
 
   it('accepts a sender that has changed its key', async () => {
@@ -184,10 +195,11 @@ describe('ActivityPub inbox', () => {
   });
 
   it('refuses a key document that claims to be another actor', async () => {
-    remote[MALLORY] = { ...actorDoc(MALLORY), id: ALICE };
-    const follow = message('Follow', ALICE);
-    assert.strictEqual(await send(follow, MALLORY), 401);
-    assert.ok(!follows(ALICE));
+    for (const extra of [{}, { owner: MALLORY }]) {
+      remote[MALLORY] = { ...actorDoc(MALLORY), id: ALICE, ...extra };
+      assert.strictEqual(await send(message('Follow', ALICE), MALLORY), 401);
+      assert.ok(!follows(ALICE));
+    }
     assert.strictEqual(await send(message('Like', ALICE), ALICE), 202, 'the real one still works');
   });
 });

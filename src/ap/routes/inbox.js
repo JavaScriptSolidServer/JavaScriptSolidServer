@@ -68,17 +68,19 @@ async function verifySignature(request, body) {
   // Extract actor URL from keyId (strip fragment like #main-key)
   const actorUrl = keyId.replace(/#.*$/, '')
 
-  // Fetch the actor to get their public key. A document can claim any id, so one
-  // found elsewhere (some servers give the key its own URL) is looked up again
-  // at the id it claims, and only what is published there counts.
+  // Fetch the actor to get their public key. Some servers give the key its own
+  // URL, which answers with the actor or just the key. A document can claim any
+  // id or owner, so that one is looked up, and only an actor found at its own id
+  // counts.
   const withoutFragment = (id) => String(id).replace(/#.*$/, '')
-  let remoteActor = await fetchActor(actorUrl, request.log)
-  if (remoteActor?.id && withoutFragment(remoteActor.id) !== actorUrl) {
-    const claimed = withoutFragment(remoteActor.id)
-    remoteActor = await fetchActor(claimed, request.log)
-    if (remoteActor?.id && withoutFragment(remoteActor.id) !== claimed) remoteActor = null
+  let foundAt = actorUrl
+  let remoteActor = await fetchActor(foundAt, request.log)
+  const claimed = withoutFragment(remoteActor?.owner || remoteActor?.id || foundAt)
+  if (claimed !== foundAt) {
+    foundAt = claimed
+    remoteActor = await fetchActor(foundAt, request.log)
   }
-  if (!remoteActor?.id) {
+  if (!remoteActor?.id || withoutFragment(remoteActor.id) !== foundAt) {
     return { valid: false, reason: `Could not fetch actor: ${actorUrl}` }
   }
 
