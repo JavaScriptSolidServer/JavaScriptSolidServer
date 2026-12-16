@@ -154,6 +154,9 @@ Server: pub http://localhost:4443/alice/public/data.json  (on change)
 | `--nostr-path <path>` | Nostr relay WebSocket path | /relay |
 | `--nostr-max-events <n>` | Max events in relay memory | 1000 |
 | `--invite-only` | Require invite code for registration | false |
+| `--write-rate-limit <n>` | Writes per client address per minute, counted per method (0 = no limit) | 600 |
+| `--pod-rate-limit <n>` | Sign-up requests per client address per hour, on `POST /.pods` and on the registration form (0 = no limit) | 5 |
+| `--trust-proxy <value>` | Proxies whose `X-Forwarded-*` headers are believed ([details](#rate-limits-and-reverse-proxies)) | loopback |
 | `--webid-tls` | Enable WebID-TLS client certificate auth | false |
 | `--default-quota <size>` | Default storage quota per pod (e.g., 50MB) | 50MB |
 | `--activitypub` | Enable ActivityPub federation | false |
@@ -306,6 +309,21 @@ JSS_SINGLE_USER=true jss start --idp
 
 The password is only consulted on the first start — once an account exists, subsequent restarts skip the seed step and never overwrite it. The password is never written to the saved config file (`.jss/config`).
 
+
+## Rate limits and reverse proxies
+
+Login, account, sign-up and write requests are limited per client address. Over the limit, the server answers `429` with a `Retry-After` header. `--write-rate-limit` and `--pod-rate-limit` (`JSS_WRITE_RATE_LIMIT`, `JSS_POD_RATE_LIMIT`) adjust two of them; the login and account limits are fixed.
+
+Behind a reverse proxy the client address comes from `X-Forwarded-For`. Clients can send that header too, so it is only believed from a proxy on the same machine by default. **If your proxy runs anywhere else, including on the host while JSS runs in a container, set `--trust-proxy`** (`JSS_TRUST_PROXY`) to its address or network:
+
+```bash
+jss start --trust-proxy 10.0.0.5
+jss start --trust-proxy "10.0.0.5, 172.16.0.0/12"
+```
+
+Without it, all clients behind that proxy share one limit, and `X-Forwarded-Proto` and `X-Forwarded-Host` are ignored, so generated URLs may start with `http://`. The proxy must set `X-Forwarded-For` itself (HAProxy: `option forwardfor`).
+
+`--trust-proxy true` believes the header from anyone, which lets a client avoid the limits.
 
 ## Invite-Only Registration
 

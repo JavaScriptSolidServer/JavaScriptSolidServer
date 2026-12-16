@@ -27,7 +27,7 @@ import { AccessMode } from './wac/parser.js';
 import { registerNostrRelay } from './nostr/relay.js';
 import { createPayHandler, isPayRequest } from './handlers/pay.js';
 import { activityPubPlugin, getActorHandler } from './ap/index.js';
-import { defaults, parseSize } from './config.js';
+import { defaults, parseSize, parseRateLimit, parseTrustProxy } from './config.js';
 import { remoteStoragePlugin } from './remotestorage.js';
 import { dbPlugin } from './db/index.js';
 import { mcpPlugin } from './mcp/index.js';
@@ -207,6 +207,10 @@ export function createServer(options = {}) {
   const payRate = options.payRate ?? 1; // Sats per token
   const payChains = options.payChains ?? null; // Multi-chain IDs (e.g. "tbtc3,tbtc4")
 
+  // Requests allowed per client address; 0 turns the limit off (#672)
+  const writeRateLimitMax = parseRateLimit(options.writeRateLimit, 'writeRateLimit');
+  const podRateLimit = parseRateLimit(options.podRateLimit, 'podRateLimit');
+
   // Set data root via environment variable if provided
   if (options.root) {
     process.env.DATA_ROOT = options.root;
@@ -226,7 +230,9 @@ export function createServer(options = {}) {
   const fastifyOptions = {
     logger: loggerEnabled ? { level: options.logLevel || 'info' } : false,
     disableRequestLogging: true,
-    trustProxy: true,
+    // Whose X-Forwarded-* headers to believe. The rate limits count per client
+    // address, so this must not cover arbitrary clients (#356).
+    trustProxy: parseTrustProxy(options.trustProxy),
     // Force close connections on server.close() (useful for tests with WebSockets)
     forceCloseConnections: options.forceCloseConnections ?? false,
     // Cap raw body size (see resolution above; configurable via
@@ -404,6 +410,24 @@ export function createServer(options = {}) {
     }, `${request.method} ${request.url} ${reply.statusCode} ${Math.round(reply.elapsedTime)}ms`);
   });
 
+  // Register rate limiting plugin
+  // Protects against brute force attacks and resource exhaustion.
+  // It only sees routes added after it has loaded, so it is registered before
+  // every plugin that declares a limit, and the rate-limited routes in this
+  // file are registered in their own scope rather than directly (#672).
+  // `rateLimit: false` turns every limit off, for embedders that do their own.
+  if (options.rateLimit !== false) {
+    fastify.register(rateLimit, {
+      global: false, // Don't apply globally, only to specific routes
+      max: 100, // Default max requests per window
+      timeWindow: '1 minute',
+      errorResponseBuilder: (request, context) => Object.assign(
+        new Error(`Rate limit exceeded. Try again in ${Math.ceil(context.ttl / 1000)} seconds.`),
+        { statusCode: context.statusCode }
+      )
+    });
+  }
+
   // @fastify/websocket must be registered exactly once, here at the root.
   // Every registration adds an 'upgrade' listener to the one shared HTTP
   // server, and the websocketServer decorator it sets is scoped to the
@@ -447,6 +471,7 @@ export function createServer(options = {}) {
     } catch { /* keep 'unknown' */ }
     fastify.register(idpPlugin, {
       issuer: idpIssuer, inviteOnly, singleUser, singleUserName, jssVersion,
+      registerRateLimit: podRateLimit,
     });
   }
 
@@ -529,20 +554,6 @@ export function createServer(options = {}) {
   if (mcpEnabled) {
     fastify.register(mcpPlugin);
   }
-
-  // Register rate limiting plugin
-  // Protects against brute force attacks and resource exhaustion
-  fastify.register(rateLimit, {
-    global: false, // Don't apply globally, only to specific routes
-    max: 100, // Default max requests per window
-    timeWindow: '1 minute',
-    // Custom error response
-    errorResponseBuilder: (request, context) => ({
-      error: 'Too Many Requests',
-      message: `Rate limit exceeded. Try again in ${Math.ceil(context.after / 1000)} seconds.`,
-      retryAfter: Math.ceil(context.after / 1000)
-    })
-  });
 
   // Global CORS preflight
   fastify.addHook('onRequest', async (request, reply) => {
@@ -900,22 +911,24 @@ export function createServer(options = {}) {
   });
 
   // Pod creation endpoint with rate limiting
-  // Limit: 1 pod per IP per day to prevent resource exhaustion and namespace squatting
+  // Limited per IP per hour to prevent resource exhaustion and namespace squatting
   // Disabled in single-user mode
   if (singleUser) {
     fastify.post('/.pods', async (request, reply) => {
       return reply.code(403).send({ error: 'Forbidden', message: 'Pod creation disabled in single-user mode' });
     });
   } else {
-    fastify.post('/.pods', {
-      config: {
-        rateLimit: {
-          max: 1,
-          timeWindow: '1 day',
-          keyGenerator: (request) => request.ip
+    fastify.register(async (instance) => {
+      instance.post('/.pods', {
+        config: {
+          rateLimit: podRateLimit > 0 && {
+            max: podRateLimit,
+            timeWindow: '1 hour',
+            keyGenerator: (request) => request.ip
+          }
         }
-      }
-    }, handleCreatePod);
+      }, handleCreatePod);
+    });
   }
 
   // Mashlib CDN mode: redirect chunk requests to CDN
@@ -937,10 +950,11 @@ export function createServer(options = {}) {
   // Protects against resource exhaustion and abuse
   const writeRateLimit = {
     config: {
-      rateLimit: {
-        max: 60,
+      // Runs before the WAC hook has set request.webId, so it counts per IP.
+      rateLimit: writeRateLimitMax > 0 && {
+        max: writeRateLimitMax,
         timeWindow: '1 minute',
-        keyGenerator: (request) => request.webId || request.ip
+        keyGenerator: (request) => request.ip
       }
     }
   };
@@ -1056,16 +1070,18 @@ export function createServer(options = {}) {
   fastify.options('/*', { preHandler: appOptions }, handleOptions);
 
   // Write operations - rate limited
-  fastify.put('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePut);
-  fastify.delete('/*', { ...writeRateLimit, preHandler: notAppRoute }, handleDelete);
-  fastify.post('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePost);
-  fastify.patch('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePatch);
+  fastify.register(async (instance) => {
+    instance.put('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePut);
+    instance.delete('/*', { ...writeRateLimit, preHandler: notAppRoute }, handleDelete);
+    instance.post('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePost);
+    instance.patch('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePatch);
+    instance.post('/', writeRateLimit, handlePost);
+  });
 
   // Root route
   fastify.get('/', handleGet);
   fastify.head('/', handleHead);
   fastify.options('/', handleOptions);
-  fastify.post('/', writeRateLimit, handlePost);
 
   // Server-root landing page: seed /index.html and a public-read /.acl
   // on first start (skip-if-exists, so operator-provided files are
