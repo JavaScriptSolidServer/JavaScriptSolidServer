@@ -25,6 +25,7 @@ export function getActorHandler() { return sharedActorHandler }
  * @param {string} options.displayName - Display name
  * @param {string} options.summary - Bio/description
  * @param {string} options.nostrPubkey - Nostr public key (hex) for identity linking
+ * @param {boolean} options.remoteStorage - Advertise remoteStorage in WebFinger
  */
 export async function activityPubPlugin(fastify, options = {}) {
   // Initialize storage and keypair
@@ -37,7 +38,8 @@ export async function activityPubPlugin(fastify, options = {}) {
     username: options.username || 'me',
     displayName: options.displayName || options.username || 'Anonymous',
     summary: options.summary || '',
-    nostrPubkey: options.nostrPubkey || null
+    nostrPubkey: options.nostrPubkey || null,
+    remoteStorage: options.remoteStorage === true
   }
 
   // Decorate fastify with AP config
@@ -108,16 +110,18 @@ export async function activityPubPlugin(fastify, options = {}) {
       { profileUrl }
     )
 
-    // Add remoteStorage link relation
-    response.links.push({
-      rel: 'http://tools.ietf.org/id/draft-dejong-remotestorage',
-      href: `${baseUrl}/storage/${config.username}/`,
-      properties: {
-        'http://remotestorage.io/spec/version': 'draft-dejong-remotestorage-22',
-        'http://tools.ietf.org/html/rfc6749#section-4.2': `${baseUrl}/oauth/authorize`,
-        'http://tools.ietf.org/html/rfc6750#section-2.3': 'Bearer'
-      }
-    })
+    // Add remoteStorage link relation (single-user mode only, #667)
+    if (config.remoteStorage) {
+      response.links.push({
+        rel: 'http://tools.ietf.org/id/draft-dejong-remotestorage',
+        href: `${baseUrl}/storage/${config.username}/`,
+        properties: {
+          'http://remotestorage.io/spec/version': 'draft-dejong-remotestorage-22',
+          'http://tools.ietf.org/html/rfc6749#section-4.2': `${baseUrl}/oauth/authorize`,
+          'http://tools.ietf.org/html/rfc6750#section-2.3': 'Bearer'
+        }
+      })
+    }
 
     return reply
       .header('Content-Type', 'application/jrd+json')

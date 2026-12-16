@@ -501,15 +501,21 @@ export function createServer(options = {}) {
       username: apUsername,
       displayName: apDisplayName,
       summary: apSummary,
-      nostrPubkey: apNostrPubkey
+      nostrPubkey: apNostrPubkey,
+      remoteStorage: singleUser
     });
   }
 
-  // Register remoteStorage plugin (always on — no flag needed)
-  fastify.register(remoteStoragePlugin, {
-    username: singleUserName || 'me',
-    ownerWebId: null  // single-user: any authenticated user can access
-  });
+  // Register remoteStorage plugin. Its routes skip WAC and map onto the whole
+  // data root, so they need a single owner: single-user mode only (#667).
+  // Per-user storage for multi-user servers is tracked in #163.
+  let ownerWebId = null; // set by the single-user onReady hook below
+  if (singleUser) {
+    fastify.register(remoteStoragePlugin, {
+      username: singleUserName || 'me',
+      getOwnerWebId: () => ownerWebId
+    });
+  }
 
   // Register MongoDB /db/ route if enabled
   if (mongoEnabled) {
@@ -816,7 +822,7 @@ export function createServer(options = {}) {
         (corsProxyEnabled && isCorsProxyRequest(request.url.split('?')[0])) ||
         (activitypubEnabled && apPaths.some(p => request.url === p || request.url.startsWith(p + '?'))) ||
         isProfileAP ||
-        request.url.startsWith('/storage/') ||
+        (singleUser && request.url.startsWith('/storage/')) ||
         (payEnabled && isPayRequest(request.url)) ||
         (mongoEnabled && (request.url === '/db' || request.url.startsWith('/db/'))) ||
         (mcpEnabled && (request.url === '/mcp' || request.url.startsWith('/mcp?'))) ||
@@ -1114,6 +1120,7 @@ export function createServer(options = {}) {
                           : hasLegacy ? 'profile/card'
                           : 'profile/card.jsonld'; // fresh pod default
       const webId = `${podUri}${profileFile}#me`;
+      ownerWebId = webId;
       const profileExists = hasJsonLd || hasLegacy;
 
       if (!profileExists) {
