@@ -3,7 +3,7 @@
  * Implements draft-dejong-remotestorage protocol on top of existing storage
  *
  * No new dependencies — reuses filesystem storage, OAuth, and WebFinger.
- * Always on — no flag needed.
+ * Registered in single-user mode only, where the pod has one owner (#667).
  *
  * Ref: https://remotestorage.io/spec/draft-dejong-remotestorage-22
  * Related: #106, #160 (OAuth), #159 (Mastodon API)
@@ -19,11 +19,12 @@ import { checkIfMatch, checkIfNoneMatchForGet, checkIfNoneMatchForWrite } from '
  * @param {FastifyInstance} fastify
  * @param {object} options
  * @param {string} options.username - Storage owner username
- * @param {string} options.ownerWebId - WebID of the storage owner
+ * @param {() => string|null} options.getOwnerWebId - Returns the WebID of the
+ *   storage owner. Read per request: it is only known once the server is ready.
  */
 export async function remoteStoragePlugin (fastify, options = {}) {
   const username = options.username || 'me'
-  const ownerWebId = options.ownerWebId || null
+  const getOwnerWebId = options.getOwnerWebId || (() => null)
 
   /**
    * Extract the storage path from the URL
@@ -71,8 +72,10 @@ export async function remoteStoragePlugin (fastify, options = {}) {
       return { authorized: false, webId: null, error: error || 'Unauthorized', status: 401 }
     }
 
-    // If ownerWebId is set, only the owner can access storage
-    if (ownerWebId && webId !== ownerWebId) {
+    // These routes skip WAC, so only the owner gets in. An unknown owner
+    // refuses everyone.
+    const ownerWebId = getOwnerWebId()
+    if (!ownerWebId || webId !== ownerWebId) {
       return { authorized: false, webId, error: 'Forbidden', status: 403 }
     }
 

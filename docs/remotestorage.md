@@ -1,9 +1,9 @@
 ## remoteStorage
 
-JSS implements the [remoteStorage protocol](https://remotestorage.io/spec/draft-dejong-remotestorage-22). The storage routes are always available, but WebFinger discovery and OAuth require `--activitypub` (which provides the WebFinger and OAuth endpoints). Any remoteStorage-compatible app can store and sync data on your pod.
+JSS implements the [remoteStorage protocol](https://remotestorage.io/spec/draft-dejong-remotestorage-22). The storage routes are available in single-user mode, and only the pod owner can use them. WebFinger discovery and OAuth require `--activitypub` (which provides the WebFinger and OAuth endpoints). Any remoteStorage-compatible app can store and sync data on your pod.
 
 ```bash
-jss start --activitypub --idp
+jss start --single-user --activitypub --idp
 ```
 
 ### Discovery
@@ -28,6 +28,8 @@ The response includes a `remotestorage` link relation pointing to `/storage/me/`
 ### How It Works
 
 - **Auth**: Bearer token via OAuth 2.0 (same flow as Mastodon clients)
+- **Owner only**: any other identity gets `403`. The routes do not consult WAC
+- **Multi-user servers**: not available until per-user storage exists ([#163](https://github.com/JavaScriptSolidServer/JavaScriptSolidServer/issues/163)); `/storage/` is an ordinary path there, under WAC
 - **Public folder**: `/storage/me/public/*` is readable without auth
 - **Conditional requests**: If-Match, If-None-Match (uses shared ETag utilities)
 - **Dotfile protection**: `.acl`, `.meta`, and other dotfiles are blocked
