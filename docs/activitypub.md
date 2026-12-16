@@ -15,7 +15,7 @@ jss start --activitypub --ap-username alice --ap-display-name "Alice" --ap-summa
 | `/profile/card` | Actor (returns JSON-LD when `Accept: application/activity+json`) |
 | `/inbox` | Shared inbox for receiving activities |
 | `/profile/card/inbox` | Personal inbox |
-| `/profile/card/outbox` | User's activities |
+| `/profile/card/outbox` | User's activities. Anyone can read them; posting needs `--single-user` and the pod owner's login |
 | `/profile/card/followers` | Followers collection |
 | `/profile/card/following` | Following collection |
 

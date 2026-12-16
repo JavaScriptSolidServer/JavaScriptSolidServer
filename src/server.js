@@ -550,6 +550,8 @@ export function createServer(options = {}) {
     fastify.register(tunnelPlugin, { path: tunnelPath });
   }
 
+  let ownerWebId = null; // set by the single-user onReady hook below
+
   // Register ActivityPub plugin if enabled
   if (activitypubEnabled) {
     fastify.register(activityPubPlugin, {
@@ -557,14 +559,14 @@ export function createServer(options = {}) {
       displayName: apDisplayName,
       summary: apSummary,
       nostrPubkey: apNostrPubkey,
-      remoteStorageUser
+      remoteStorageUser,
+      getOwnerWebId: () => ownerWebId
     });
   }
 
   // Register remoteStorage plugin. Its routes skip WAC and map onto the whole
   // data root, so they need a single owner: single-user mode only (#667).
   // Per-user storage for multi-user servers is tracked in #163.
-  let ownerWebId = null; // set by the single-user onReady hook below
   if (remoteStorageUser) {
     fastify.register(remoteStoragePlugin, {
       username: remoteStorageUser,
