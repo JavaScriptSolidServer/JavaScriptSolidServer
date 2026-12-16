@@ -10,6 +10,7 @@ import { provisionOwnerKey, assertProvisionKeysCompatible } from '../keys/provis
 import { createToken } from '../auth/token.js';
 import { canAcceptInput, toJsonLd, RDF_TYPES } from '../rdf/conneg.js';
 import { emitChange } from '../notifications/events.js';
+import { checkInvite, consumeInvite, releaseInvite } from '../idp/invites.js';
 
 /**
  * Get the storage path and resource URL for a request
@@ -349,6 +350,7 @@ export async function createPodStructure(name, webId, podUri, issuer, defaultQuo
  * Create a pod (container) for a user
  * POST /.pods with { "name": "alice" }
  * With IdP enabled: { "name": "alice", "email": "alice@example.com", "password": "secret" }
+ * With --invite-only, also: { "invite": "ABCD1234" }
  *
  * Creates the following structure:
  *   /{name}/
@@ -366,8 +368,17 @@ export async function handleCreatePod(request, reply) {
     return reply.code(405).send({ error: 'Method Not Allowed', message: 'Server is in read-only mode' });
   }
 
-  const { name, email, password, provisionKeys } = request.body || {};
+  const { name, email, password, provisionKeys, invite } = request.body || {};
   const idpEnabled = request.idpEnabled;
+
+  // Same rule as the registration form (#668). The code is used up only once
+  // the rest of the request is known to be good.
+  if (request.inviteOnly) {
+    const inviteResult = await checkInvite(invite);
+    if (!inviteResult.valid) {
+      return reply.code(403).send({ error: inviteResult.error });
+    }
+  }
 
   if (!name || typeof name !== 'string') {
     return reply.code(400).send({ error: 'Pod name required' });
@@ -435,6 +446,13 @@ export async function handleCreatePod(request, reply) {
   // Issuer needs trailing slash for CTH compatibility
   const issuer = baseUri + '/';
 
+  if (request.inviteOnly) {
+    const inviteResult = await consumeInvite(invite);
+    if (!inviteResult.valid) {
+      return reply.code(403).send({ error: inviteResult.error });
+    }
+  }
+
   let podCreation;
   try {
     // Use shared pod creation function. Coerce provisionKeys to a
@@ -447,6 +465,7 @@ export async function handleCreatePod(request, reply) {
     console.error('Pod creation error:', err);
     // Cleanup on failure
     await storage.remove(podPath);
+    if (request.inviteOnly) await releaseInvite(invite);
     return reply.code(500).send({ error: 'Failed to create pod' });
   }
 
@@ -486,6 +505,7 @@ export async function handleCreatePod(request, reply) {
       console.error('Account creation error:', err);
       // Rollback pod creation on account failure
       await storage.remove(podPath);
+      if (request.inviteOnly) await releaseInvite(invite);
       return reply.code(409).send({ error: err.message });
     }
   }

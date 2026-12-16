@@ -7,6 +7,7 @@ import { promises as fs } from 'fs';
 import { join } from 'path';
 import crypto from 'crypto';
 import { getDataRoot } from '../utils/url.js';
+import { withLock } from '../storage/filesystem.js';
 
 const INVITES_DIR = '.server';
 const INVITES_FILE = 'invites.json';
@@ -52,7 +53,22 @@ export async function loadInvites() {
  */
 async function saveInvites(invites) {
   await ensureServerDir();
-  await fs.writeFile(getInvitesPath(), JSON.stringify(invites, null, 2));
+  // Written aside and renamed, so a reader never sees half a file.
+  const tmp = `${getInvitesPath()}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(invites, null, 2));
+  await fs.rename(tmp, getInvitesPath());
+}
+
+/**
+ * Run a read-modify-write of the invites file on its own. The CLI and the
+ * server are separate processes, so this is the storage lock file.
+ */
+function withInvitesLock(fn) {
+  return withLock(`/${INVITES_DIR}/${INVITES_FILE}`, fn);
+}
+
+function normalizeCode(code) {
+  return code.toUpperCase().trim();
 }
 
 /**
@@ -79,25 +95,27 @@ function generateCode() {
  * @returns {Promise<{code: string, invite: object}>}
  */
 export async function createInvite({ maxUses = 1, note = '' } = {}) {
-  const invites = await loadInvites();
+  return withInvitesLock(async () => {
+    const invites = await loadInvites();
 
-  // Generate unique code
-  let code;
-  do {
-    code = generateCode();
-  } while (invites[code]);
+    // Generate unique code
+    let code;
+    do {
+      code = generateCode();
+    } while (invites[code]);
 
-  const invite = {
-    created: new Date().toISOString(),
-    maxUses,
-    uses: 0,
-    note
-  };
+    const invite = {
+      created: new Date().toISOString(),
+      maxUses,
+      uses: 0,
+      note
+    };
 
-  invites[code] = invite;
-  await saveInvites(invites);
+    invites[code] = invite;
+    await saveInvites(invites);
 
-  return { code, invite };
+    return { code, invite };
+  });
 }
 
 /**
@@ -118,64 +136,68 @@ export async function listInvites() {
  * @returns {Promise<boolean>} True if code existed and was deleted
  */
 export async function revokeInvite(code) {
-  const invites = await loadInvites();
-  const upperCode = code.toUpperCase();
+  return withInvitesLock(async () => {
+    const invites = await loadInvites();
+    const upperCode = normalizeCode(code);
 
-  if (!invites[upperCode]) {
-    return false;
-  }
+    if (!invites[upperCode]) {
+      return false;
+    }
 
-  delete invites[upperCode];
-  await saveInvites(invites);
-  return true;
+    delete invites[upperCode];
+    await saveInvites(invites);
+    return true;
+  });
 }
 
 /**
- * Validate and consume an invite code
- * @param {string} code - The invite code to validate
+ * Why a code cannot be used, or null if it can
+ */
+function inviteError(invites, code) {
+  if (!code || typeof code !== 'string') return 'Invite code required';
+  const invite = invites[normalizeCode(code)];
+  if (!invite) return 'Invalid invite code';
+  if (invite.uses >= invite.maxUses) return 'Invite code has been fully used';
+  return null;
+}
+
+/**
+ * Check an invite code without using it up
+ * @param {string} code - The invite code to check
  * @returns {Promise<{valid: boolean, error?: string}>}
  */
-export async function validateInvite(code) {
-  if (!code || typeof code !== 'string') {
-    return { valid: false, error: 'Invite code required' };
-  }
-
-  const invites = await loadInvites();
-  const upperCode = code.toUpperCase().trim();
-  const invite = invites[upperCode];
-
-  if (!invite) {
-    return { valid: false, error: 'Invalid invite code' };
-  }
-
-  if (invite.uses >= invite.maxUses) {
-    return { valid: false, error: 'Invite code has been fully used' };
-  }
-
-  // Consume one use
-  invite.uses += 1;
-  await saveInvites(invites);
-
-  return { valid: true };
+export async function checkInvite(code) {
+  const error = inviteError(await loadInvites(), code);
+  return error ? { valid: false, error } : { valid: true };
 }
 
 /**
- * Check if an invite code is valid without consuming it
- * @param {string} code - The invite code to check
- * @returns {Promise<boolean>}
+ * Use up one use of an invite code. Call it once everything else about the
+ * sign-up has been checked, and releaseInvite() if the sign-up then fails.
+ * @param {string} code - The invite code to use
+ * @returns {Promise<{valid: boolean, error?: string}>}
  */
-export async function isValidInvite(code) {
-  if (!code || typeof code !== 'string') {
-    return false;
-  }
+export async function consumeInvite(code) {
+  return withInvitesLock(async () => {
+    const invites = await loadInvites();
+    const error = inviteError(invites, code);
+    if (error) return { valid: false, error };
+    invites[normalizeCode(code)].uses += 1;
+    await saveInvites(invites);
+    return { valid: true };
+  });
+}
 
-  const invites = await loadInvites();
-  const upperCode = code.toUpperCase().trim();
-  const invite = invites[upperCode];
-
-  if (!invite) {
-    return false;
-  }
-
-  return invite.uses < invite.maxUses;
+/**
+ * Give back a use taken by consumeInvite()
+ * @param {string} code - The invite code
+ */
+export async function releaseInvite(code) {
+  await withInvitesLock(async () => {
+    const invites = await loadInvites();
+    const invite = invites[normalizeCode(code)];
+    if (!invite || invite.uses < 1) return; // revoked meanwhile
+    invite.uses -= 1;
+    await saveInvites(invites);
+  });
 }

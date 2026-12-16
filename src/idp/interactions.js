@@ -7,7 +7,7 @@ import { authenticate, findById, findByUsername, findByWebId, createAccount, upd
 import { loginPage, consentPage, errorPage, registerPage, passkeyPromptPage } from './views.js';
 import * as storage from '../storage/filesystem.js';
 import { createPodStructure } from '../handlers/container.js';
-import { validateInvite } from './invites.js';
+import { checkInvite, consumeInvite, releaseInvite } from './invites.js';
 import { verifyNostrAuth, getNostrPubkey, verifyNostrPubkeyAgainstWebId } from '../auth/nostr.js';
 import { expireSessionCookies } from './cookies.js';
 
@@ -525,9 +525,10 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
 
   const { username, password, confirmPassword, invite } = parsedBody;
 
-  // Validate invite code if invite-only mode is enabled
+  // Check the invite code if invite-only mode is enabled. It is used up only
+  // once the rest of the form is known to be good.
   if (inviteOnly) {
-    const inviteResult = await validateInvite(invite);
+    const inviteResult = await checkInvite(invite);
     if (!inviteResult.valid) {
       return reply.code(403).type('text/html').send(registerPage(uid, inviteResult.error, null, inviteOnly, ctx));
     }
@@ -575,6 +576,7 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
     return reply.type('text/html').send(registerPage(uid, 'Passwords do not match', null, inviteOnly, ctx));
   }
 
+  let inviteUsed = false;
   try {
     // Build URLs. WebID is the JSON-LD profile with an #me fragment.
     const subdomainsEnabled = request.subdomainsEnabled;
@@ -599,6 +601,14 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
       return reply.type('text/html').send(registerPage(uid, 'Username is already taken', null, inviteOnly, ctx));
     }
 
+    if (inviteOnly) {
+      const inviteResult = await consumeInvite(invite);
+      if (!inviteResult.valid) {
+        return reply.code(403).type('text/html').send(registerPage(uid, inviteResult.error, null, inviteOnly, ctx));
+      }
+      inviteUsed = true;
+    }
+
     // Create pod structure
     await createPodStructure(username, webId, podUri, issuer, 0,
       { provisionKeys: request.provisionKeys === true });
@@ -610,6 +620,7 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
       webId,
       podName: username,
     });
+    inviteUsed = false; // spent on a real account, not to be given back
 
     request.log.info({ username, webId }, 'Account and pod created');
 
@@ -621,6 +632,7 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
     }
   } catch (err) {
     request.log.error(err, 'Registration error');
+    if (inviteUsed) await releaseInvite(invite);
     return reply.type('text/html').send(registerPage(uid, err.message, null, inviteOnly, ctx));
   }
 }
