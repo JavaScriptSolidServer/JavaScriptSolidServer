@@ -44,9 +44,17 @@ describe('NIP-98 events are held to the configured host (#666)', () => {
     ['https://alice.pod.example', ACCEPTED],
     ['http://localhost:4443', ACCEPTED],
     ['http://127.0.0.1:4443', ACCEPTED],
+    ['http://192.168.1.5:4443', ACCEPTED],
+    ['http://10.0.0.7:4443', ACCEPTED],
+    ['http://[::1]:4443', ACCEPTED],
+    ['http://myserver.local:4443', ACCEPTED],
     ['https://other.example', REFUSED],
     ['https://evilpod.example', REFUSED],
-    ['https://pod.example.other.example', REFUSED]
+    ['https://pod.example.other.example', REFUSED],
+    ['https://8.8.8.8', REFUSED],
+    // Names that only look like private addresses.
+    ['https://10.0.evil.example', REFUSED],
+    ['https://127.evil.example', REFUSED]
   ]) {
     it(`${signed} is ${expected === ACCEPTED ? 'accepted' : 'refused'} on pod.example`, async () => {
       assert.strictEqual(await status('pod.example', signed + PATH), expected);
