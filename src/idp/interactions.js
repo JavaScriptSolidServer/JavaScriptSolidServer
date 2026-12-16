@@ -7,7 +7,7 @@ import { authenticate, findById, findByUsername, findByWebId, createAccount, upd
 import { loginPage, consentPage, errorPage, registerPage, passkeyPromptPage } from './views.js';
 import * as storage from '../storage/filesystem.js';
 import { createPodStructure } from '../handlers/container.js';
-import { validateInvite } from './invites.js';
+import { checkInvite, consumeInvite, releaseInvite } from './invites.js';
 import { verifyNostrAuth, getNostrPubkey, verifyNostrPubkeyAgainstWebId } from '../auth/nostr.js';
 import { expireSessionCookies } from './cookies.js';
 
@@ -525,9 +525,10 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
 
   const { username, password, confirmPassword, invite } = parsedBody;
 
-  // Validate invite code if invite-only mode is enabled
+  // Check the invite code if invite-only mode is enabled. It is used up only
+  // once the rest of the form is known to be good.
   if (inviteOnly) {
-    const inviteResult = await validateInvite(invite);
+    const inviteResult = await checkInvite(invite);
     if (!inviteResult.valid) {
       return reply.code(403).type('text/html').send(registerPage(uid, inviteResult.error, null, inviteOnly, ctx));
     }
@@ -575,6 +576,15 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
     return reply.type('text/html').send(registerPage(uid, 'Passwords do not match', null, inviteOnly, ctx));
   }
 
+  // One sign-up per name at a time, here and on POST /.pods. The rollback
+  // below could otherwise remove a pod another request just made.
+  return storage.withLock(`/${username}`, () =>
+    registerAccount(request, reply, { username, password, invite, uid, issuer, inviteOnly, ctx }));
+}
+
+async function registerAccount(request, reply, { username, password, invite, uid, issuer, inviteOnly, ctx }) {
+  let inviteUsed = false;
+  let podStarted = false;
   try {
     // Build URLs. WebID is the JSON-LD profile with an #me fragment.
     const subdomainsEnabled = request.subdomainsEnabled;
@@ -599,7 +609,16 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
       return reply.type('text/html').send(registerPage(uid, 'Username is already taken', null, inviteOnly, ctx));
     }
 
+    if (inviteOnly) {
+      const inviteResult = await consumeInvite(invite);
+      if (!inviteResult.valid) {
+        return reply.code(403).type('text/html').send(registerPage(uid, inviteResult.error, null, inviteOnly, ctx));
+      }
+      inviteUsed = true;
+    }
+
     // Create pod structure
+    podStarted = true;
     await createPodStructure(username, webId, podUri, issuer, 0,
       { provisionKeys: request.provisionKeys === true });
 
@@ -610,6 +629,8 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
       webId,
       podName: username,
     });
+    // The account is real from here on: keep its pod and the invite use.
+    podStarted = inviteUsed = false;
 
     request.log.info({ username, webId }, 'Account and pod created');
 
@@ -621,6 +642,8 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
     }
   } catch (err) {
     request.log.error(err, 'Registration error');
+    if (podStarted) await storage.remove(`/${username}/`);
+    if (inviteUsed) await releaseInvite(invite);
     return reply.type('text/html').send(registerPage(uid, err.message, null, inviteOnly, ctx));
   }
 }

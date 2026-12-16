@@ -346,6 +346,7 @@ export function createServer(options = {}) {
   fastify.decorateRequest('connegEnabled', null);
   fastify.decorateRequest('notificationsEnabled', null);
   fastify.decorateRequest('idpEnabled', null);
+  fastify.decorateRequest('inviteOnly', null);
   // read by the NIP-98 verifier: the lenient git rules apply only while git is on (#643)
   fastify.decorate('gitEnabled', gitEnabled);
   fastify.decorateRequest('subdomainsEnabled', null);
@@ -366,6 +367,7 @@ export function createServer(options = {}) {
     request.connegEnabled = connegEnabled;
     request.notificationsEnabled = notificationsEnabled || liveReloadEnabled;
     request.idpEnabled = idpEnabled;
+    request.inviteOnly = inviteOnly;
     request.subdomainsEnabled = subdomainsEnabled;
     request.baseDomain = baseDomain;
     request.mashlibEnabled = mashlibEnabled;

@@ -333,6 +333,16 @@ Control who can create accounts by requiring invite codes:
 jss start --idp --invite-only
 ```
 
+The code is asked for on the registration form. Scripts send it to `POST /.pods` as `invite`:
+
+```bash
+curl -X POST http://localhost:4443/.pods \
+  -H "Content-Type: application/json" \
+  -d '{"name": "alice", "email": "alice@example.com", "password": "secret123", "invite": "ABCD1234"}'
+```
+
+Without a valid code the answer is `403`.
+
 ### Managing Invite Codes
 
 ```bash
@@ -359,13 +369,13 @@ jss invite revoke ABCD1234
 | Mode | Registration | Pod Creation |
 |------|--------------|--------------|
 | Open (default) | Anyone can register | Anyone can create pods |
-| Invite-only | Requires valid invite code | Via registration only |
+| Invite-only | Requires valid invite code | Requires valid invite code |
 
 When `--invite-only` is enabled:
 - The registration page shows an "Invite Code" field
 - Invalid or expired codes are rejected with an error
-- Each use decrements the invite's remaining uses
-- Depleted invites are automatically removed
+- A use is counted only when an account is created
+- Used-up codes are refused, and stay in `jss invite list` until revoked
 
 Invite codes are stored in `.server/invites.json` in your data directory.
 
