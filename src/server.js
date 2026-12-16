@@ -349,6 +349,8 @@ export function createServer(options = {}) {
   fastify.decorateRequest('inviteOnly', null);
   // read by the NIP-98 verifier: the lenient git rules apply only while git is on (#643)
   fastify.decorate('gitEnabled', gitEnabled);
+  // read by the NIP-98 verifier: the name this server was configured with (#666)
+  fastify.decorate('publicHost', options.publicHost || null);
   fastify.decorateRequest('subdomainsEnabled', null);
   fastify.decorateRequest('baseDomain', null);
   fastify.decorateRequest('podName', null);

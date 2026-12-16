@@ -68,6 +68,16 @@ function isGitSmartHttp(request) {
   return false;
 }
 
+// True when `url` is on `publicHost`, one of its subdomains, or this machine.
+// Without a configured publicHost there is nothing to compare with.
+function isOwnHost(url, publicHost) {
+  if (!publicHost) return true;
+  let host;
+  try { host = new URL(url).hostname; } catch { return false; }
+  return host === publicHost || host.endsWith('.' + publicHost) ||
+    host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
 // Replay cache: event ids accepted inside the timestamp window (#643). An
 // event is valid for ±TIMESTAMP_TOLERANCE, so an id older than twice that
 // can never verify again and is dropped by a periodic sweep, as the DPoP
@@ -278,6 +288,13 @@ export async function verifyNostrAuth(request) {
 
   if (!urlMatches) {
     return { webId: null, error: `URL mismatch: event URL "${eventUrl}" does not match request URL "${fullUrl}"` };
+  }
+
+  // The request's host comes from headers the sender controls, so the match
+  // above cannot tell that the event was signed for this server. When the
+  // operator has said what this server is called, hold the event to it (#666).
+  if (!isOwnHost(eventUrl, request.server?.publicHost)) {
+    return { webId: null, error: 'Event was signed for a different server' };
   }
 
   // Validate method tag matches request method (NIP-98: MUST). Git routes
