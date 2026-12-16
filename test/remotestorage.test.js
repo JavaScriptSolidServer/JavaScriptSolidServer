@@ -54,6 +54,29 @@ for (const [label, singleUserName, user, owner] of [
       assert.strictEqual((await fetch(url)).status, 401);
     });
 
+    it('does not let requests the plugin has no route for reach pod storage', async () => {
+      const { origin } = new URL(url);
+      const userRoot = `${origin}/storage/${user}/`;
+      for (const [method, target, type, body] of [
+        ['PUT', `${origin}/storage/`, 'text/plain', ''],
+        ['PUT', `${origin}/storage/loose.txt`, 'text/plain', 'x'],
+        ['GET', `${origin}/storage/`],
+        ['POST', userRoot, 'text/plain', 'x'],
+        ['PATCH', `${userRoot}patched.jsonld`, 'application/sparql-update', 'INSERT DATA { <#a> <#b> <#c> }']
+      ]) {
+        const headers = type ? { 'Content-Type': type } : {};
+        const res = await fetch(target, { method, headers, body });
+        assert.strictEqual(res.status, 404, `${method} ${target}`);
+      }
+      const preflight = await fetch(url, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://app.example', 'Access-Control-Request-Method': 'PUT' }
+      });
+      assert.ok(preflight.ok);
+      assert.strictEqual(preflight.headers.get('access-control-allow-origin'), 'https://app.example');
+      assert.match(preflight.headers.get('access-control-allow-methods'), /PUT/);
+    });
+
     it('advertises a working storage URL in WebFinger', async () => {
       const { origin, host } = new URL(url);
       const res = await fetch(`${origin}/.well-known/webfinger?resource=acct:me@${host}`);

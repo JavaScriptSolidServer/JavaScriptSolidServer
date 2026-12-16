@@ -813,6 +813,13 @@ export function createServer(options = {}) {
       request.appPathExempt = true;
       return;
     }
+    // The remoteStorage routes do their own owner check. Anything else under
+    // /storage/ must not reach pod storage with WAC skipped, so it is marked
+    // like an app path (#667).
+    if (remoteStorageUser && request.url.startsWith('/storage/')) {
+      request.appPathExempt = true;
+      return;
+    }
     if (request.url === '/.pods' ||
         request.url === '/.notifications' ||
         request.method === 'OPTIONS' ||
@@ -825,7 +832,6 @@ export function createServer(options = {}) {
         (corsProxyEnabled && isCorsProxyRequest(request.url.split('?')[0])) ||
         (activitypubEnabled && apPaths.some(p => request.url === p || request.url.startsWith(p + '?'))) ||
         isProfileAP ||
-        (singleUser && request.url.startsWith('/storage/')) ||
         (payEnabled && isPayRequest(request.url)) ||
         (mongoEnabled && (request.url === '/db' || request.url.startsWith('/db/'))) ||
         (mcpEnabled && (request.url === '/mcp' || request.url.startsWith('/mcp?'))) ||
