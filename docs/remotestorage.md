@@ -79,7 +79,7 @@ Bridge your Nostr identity to a Solid WebID for seamless authentication:
 
 **How it works:**
 1. NIP-98 signature is verified (existing flow)
-2. DID document is fetched from `nostr.social/.well-known/did/nostr/<pubkey>.json`
+2. DID document is fetched from `nostr.social/.well-known/did/nostr/<pubkey>.json` (change the server with `--did-nostr-resolver`)
 3. `alsoKnownAs` is checked for a WebID URL
 4. WebID profile is fetched and `owl:sameAs` verified
 5. If bidirectional link exists → authenticated as WebID

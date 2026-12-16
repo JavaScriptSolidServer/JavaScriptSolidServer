@@ -68,6 +68,8 @@ function hostnameOf(value) {
  * @param {string} options.baseDomain - Base domain for subdomain pods (e.g., "example.com")
  * @param {string} options.publicHost - This server's public host or URL. NIP-98 events
  *   signed for another server are refused; unset means no such check (#666)
+ * @param {string} options.didNostrResolver - Base URL did:nostr documents are fetched
+ *   from, as `<base>/<pubkey>.json` (default nostr.social) (#665)
  * @param {boolean} options.git - Enable Git HTTP backend for clone/push (default false)
  * @param {boolean} options.nostr - Enable Nostr relay (default false)
  * @param {string} options.nostrPath - Nostr relay WebSocket path (default '/relay')
@@ -370,6 +372,8 @@ export function createServer(options = {}) {
     console.warn(`Warning: cannot read '${options.publicHost}' as this server's address, so Nostr logins signed for other servers are not refused.`);
   }
   fastify.decorate('publicHost', publicHost);
+  // read by the NIP-98 verifier: where to look up a key's WebID (#665)
+  fastify.decorate('didNostrResolver', options.didNostrResolver?.replace(/\/+$/, '') || undefined);
   fastify.decorateRequest('subdomainsEnabled', null);
   fastify.decorateRequest('baseDomain', null);
   fastify.decorateRequest('podName', null);
