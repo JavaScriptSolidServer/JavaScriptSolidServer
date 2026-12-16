@@ -4,6 +4,7 @@ import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
 import { readFile } from 'fs/promises';
 import { readFileSync } from 'fs';
+import { normalizePanes, PANE_LOADER_PATH } from './mashlib/index.js';
 import { STATUS_CODES } from 'node:http';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -26,7 +27,7 @@ import { AccessMode } from './wac/parser.js';
 import { registerNostrRelay } from './nostr/relay.js';
 import { createPayHandler, isPayRequest } from './handlers/pay.js';
 import { activityPubPlugin, getActorHandler } from './ap/index.js';
-import { defaults, parseSize } from './config.js';
+import { defaults, parseSize, parseRateLimit, parseTrustProxy } from './config.js';
 import { remoteStoragePlugin } from './remotestorage.js';
 import { dbPlugin } from './db/index.js';
 import { mcpPlugin } from './mcp/index.js';
@@ -41,6 +42,19 @@ import { assertProvisionKeysCompatible } from './keys/provision.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /**
+ * The bare hostname in a configured host, host:port or URL, as URL parsing
+ * writes it, or null.
+ */
+function hostnameOf(value) {
+  if (!value) return null;
+  try {
+    return new URL(/^https?:\/\//i.test(value) ? value : `http://${value}`).hostname;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Create and configure Fastify server
  * @param {object} options - Server options
  * @param {boolean} options.logger - Enable logging (default true)
@@ -52,6 +66,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
  * @param {string} options.root - Data directory path (default from env or ./data)
  * @param {boolean} options.subdomains - Enable subdomain-based pods for XSS protection (default false)
  * @param {string} options.baseDomain - Base domain for subdomain pods (e.g., "example.com")
+ * @param {string} options.publicHost - This server's public host or URL. NIP-98 events
+ *   signed for another server are refused; unset means no such check (#666)
  * @param {boolean} options.git - Enable Git HTTP backend for clone/push (default false)
  * @param {boolean} options.nostr - Enable Nostr relay (default false)
  * @param {string} options.nostrPath - Nostr relay WebSocket path (default '/relay')
@@ -87,6 +103,8 @@ export function createServer(options = {}) {
   const mashlibCdn = options.mashlibCdn ?? false;
   const mashlibEnabled = mashlibCdn || !!mashlibModule;
   const mashlibVersion = options.mashlibVersion ?? '2.0.0';
+  // Panes loaded by the data browser page at start-up (#652). OFF by default.
+  const panes = normalizePanes(options.panes);
   // Git HTTP backend is OFF by default - enables clone/push via git protocol
   const gitEnabled = options.git ?? false;
   // CORS proxy (#378) — OFF by default. Numeric settings get the
@@ -158,6 +176,9 @@ export function createServer(options = {}) {
       ? null
       : rawSingleUserName;
   const singleUserPassword = options.singleUserPassword ?? null;
+  // remoteStorage serves single-user pods only (#667). The routes and the
+  // WebFinger link must agree on this name; apUsername can differ.
+  const remoteStorageUser = singleUser ? (singleUserName || 'me') : null;
   // Default storage quota per pod (50MB default, 0 = unlimited)
   const defaultQuota = options.defaultQuota ?? 50 * 1024 * 1024;
   // WebID-TLS client certificate authentication is OFF by default
@@ -201,6 +222,10 @@ export function createServer(options = {}) {
   const payRate = options.payRate ?? 1; // Sats per token
   const payChains = options.payChains ?? null; // Multi-chain IDs (e.g. "tbtc3,tbtc4")
 
+  // Requests allowed per client address; 0 turns the limit off (#672)
+  const writeRateLimitMax = parseRateLimit(options.writeRateLimit, 'writeRateLimit');
+  const podRateLimit = parseRateLimit(options.podRateLimit, 'podRateLimit');
+
   // Set data root via environment variable if provided
   if (options.root) {
     process.env.DATA_ROOT = options.root;
@@ -220,7 +245,9 @@ export function createServer(options = {}) {
   const fastifyOptions = {
     logger: loggerEnabled ? { level: options.logLevel || 'info' } : false,
     disableRequestLogging: true,
-    trustProxy: true,
+    // Whose X-Forwarded-* headers to believe. The rate limits count per client
+    // address, so this must not cover arbitrary clients (#356).
+    trustProxy: parseTrustProxy(options.trustProxy),
     // Force close connections on server.close() (useful for tests with WebSockets)
     forceCloseConnections: options.forceCloseConnections ?? false,
     // Cap raw body size (see resolution above; configurable via
@@ -334,8 +361,15 @@ export function createServer(options = {}) {
   fastify.decorateRequest('connegEnabled', null);
   fastify.decorateRequest('notificationsEnabled', null);
   fastify.decorateRequest('idpEnabled', null);
+  fastify.decorateRequest('inviteOnly', null);
   // read by the NIP-98 verifier: the lenient git rules apply only while git is on (#643)
   fastify.decorate('gitEnabled', gitEnabled);
+  // read by the NIP-98 verifier: the name this server was configured with (#666)
+  const publicHost = hostnameOf(options.publicHost);
+  if (options.publicHost && !publicHost) {
+    console.warn(`Warning: cannot read '${options.publicHost}' as this server's address, so Nostr logins signed for other servers are not refused.`);
+  }
+  fastify.decorate('publicHost', publicHost);
   fastify.decorateRequest('subdomainsEnabled', null);
   fastify.decorateRequest('baseDomain', null);
   fastify.decorateRequest('podName', null);
@@ -343,6 +377,7 @@ export function createServer(options = {}) {
   fastify.decorateRequest('mashlibCdn', null);
   fastify.decorateRequest('mashlibVersion', null);
   fastify.decorateRequest('mashlibModule', null);
+  fastify.decorateRequest('panes', null);
   fastify.decorateRequest('defaultQuota', null);
   fastify.decorateRequest('provisionKeys', null);
   fastify.decorateRequest('config', null);
@@ -353,12 +388,14 @@ export function createServer(options = {}) {
     request.connegEnabled = connegEnabled;
     request.notificationsEnabled = notificationsEnabled || liveReloadEnabled;
     request.idpEnabled = idpEnabled;
+    request.inviteOnly = inviteOnly;
     request.subdomainsEnabled = subdomainsEnabled;
     request.baseDomain = baseDomain;
     request.mashlibEnabled = mashlibEnabled;
     request.mashlibCdn = mashlibCdn;
     request.mashlibVersion = mashlibVersion;
     request.mashlibModule = mashlibModule;
+    request.panes = panes;
     request.defaultQuota = defaultQuota;
     request.provisionKeys = provisionKeysEnabled;
     request.config = { public: options.public, readOnly: options.readOnly };
@@ -395,6 +432,24 @@ export function createServer(options = {}) {
       contentLength: reply.getHeader('content-length') || undefined,
     }, `${request.method} ${request.url} ${reply.statusCode} ${Math.round(reply.elapsedTime)}ms`);
   });
+
+  // Register rate limiting plugin
+  // Protects against brute force attacks and resource exhaustion.
+  // It only sees routes added after it has loaded, so it is registered before
+  // every plugin that declares a limit, and the rate-limited routes in this
+  // file are registered in their own scope rather than directly (#672).
+  // `rateLimit: false` turns every limit off, for embedders that do their own.
+  if (options.rateLimit !== false) {
+    fastify.register(rateLimit, {
+      global: false, // Don't apply globally, only to specific routes
+      max: 100, // Default max requests per window
+      timeWindow: '1 minute',
+      errorResponseBuilder: (request, context) => Object.assign(
+        new Error(`Rate limit exceeded. Try again in ${Math.ceil(context.ttl / 1000)} seconds.`),
+        { statusCode: context.statusCode }
+      )
+    });
+  }
 
   // @fastify/websocket must be registered exactly once, here at the root.
   // Every registration adds an 'upgrade' listener to the one shared HTTP
@@ -439,6 +494,7 @@ export function createServer(options = {}) {
     } catch { /* keep 'unknown' */ }
     fastify.register(idpPlugin, {
       issuer: idpIssuer, inviteOnly, singleUser, singleUserName, jssVersion,
+      registerRateLimit: podRateLimit,
     });
   }
 
@@ -496,15 +552,21 @@ export function createServer(options = {}) {
       username: apUsername,
       displayName: apDisplayName,
       summary: apSummary,
-      nostrPubkey: apNostrPubkey
+      nostrPubkey: apNostrPubkey,
+      remoteStorageUser
     });
   }
 
-  // Register remoteStorage plugin (always on — no flag needed)
-  fastify.register(remoteStoragePlugin, {
-    username: singleUserName || 'me',
-    ownerWebId: null  // single-user: any authenticated user can access
-  });
+  // Register remoteStorage plugin. Its routes skip WAC and map onto the whole
+  // data root, so they need a single owner: single-user mode only (#667).
+  // Per-user storage for multi-user servers is tracked in #163.
+  let ownerWebId = null; // set by the single-user onReady hook below
+  if (remoteStorageUser) {
+    fastify.register(remoteStoragePlugin, {
+      username: remoteStorageUser,
+      getOwnerWebId: () => ownerWebId
+    });
+  }
 
   // Register MongoDB /db/ route if enabled
   if (mongoEnabled) {
@@ -515,20 +577,6 @@ export function createServer(options = {}) {
   if (mcpEnabled) {
     fastify.register(mcpPlugin);
   }
-
-  // Register rate limiting plugin
-  // Protects against brute force attacks and resource exhaustion
-  fastify.register(rateLimit, {
-    global: false, // Don't apply globally, only to specific routes
-    max: 100, // Default max requests per window
-    timeWindow: '1 minute',
-    // Custom error response
-    errorResponseBuilder: (request, context) => ({
-      error: 'Too Many Requests',
-      message: `Rate limit exceeded. Try again in ${Math.ceil(context.after / 1000)} seconds.`,
-      retryAfter: Math.ceil(context.after / 1000)
-    })
-  });
 
   // Global CORS preflight
   fastify.addHook('onRequest', async (request, reply) => {
@@ -799,26 +847,45 @@ export function createServer(options = {}) {
       request.appPathExempt = true;
       return;
     }
-    if (request.url === '/.pods' ||
+    // The remoteStorage routes do their own owner check. Anything else under
+    // /storage/ must not reach pod storage with WAC skipped, so it is marked
+    // like an app path (#667).
+    if (remoteStorageUser && request.url.startsWith('/storage/')) {
+      request.appPathExempt = true;
+      return;
+    }
+    // The built-in exemptions below are for requests with their own route.
+    // One that matched the LDP wildcard instead goes to pod storage, so it
+    // gets the WAC check like any other resource (#670).
+    const reachesStorage = request.routeOptions.url === '/*';
+    const isRead = request.method === 'GET' || request.method === 'HEAD';
+    const isMashlibPath = mashlibPaths.some(p => request.url === p || request.url.startsWith(p + '.'));
+    const isWellKnown = request.url.startsWith('/.well-known/');
+    // Files under /.well-known/ and mashlib's own files are public to read.
+    if (reachesStorage && isRead && (isWellKnown || isMashlibPath)) return;
+    const isIdpPath = request.url === '/idp' || request.url.startsWith('/idp/') || request.url.startsWith('/idp?');
+    if (reachesStorage && idpEnabled && isIdpPath) {
+      request.appPathExempt = true;
+      return;
+    }
+    if (request.method === 'OPTIONS') return;
+    if (!reachesStorage && (
+        request.url === '/.pods' ||
         request.url === '/.notifications' ||
-        request.method === 'OPTIONS' ||
-        request.url === '/idp' ||
-        request.url.startsWith('/idp/') ||
-        request.url.startsWith('/idp?') ||
-        request.url.startsWith('/.well-known/') ||
+        isIdpPath ||
+        isWellKnown ||
         (nostrEnabled && request.url.startsWith(nostrPath)) ||
         (gitEnabled && isGitRequest(request.url)) ||
         (corsProxyEnabled && isCorsProxyRequest(request.url.split('?')[0])) ||
         (activitypubEnabled && apPaths.some(p => request.url === p || request.url.startsWith(p + '?'))) ||
         isProfileAP ||
-        request.url.startsWith('/storage/') ||
         (payEnabled && isPayRequest(request.url)) ||
         (mongoEnabled && (request.url === '/db' || request.url.startsWith('/db/'))) ||
         (mcpEnabled && (request.url === '/mcp' || request.url.startsWith('/mcp?'))) ||
         (webrtcEnabled && (request.url === webrtcPath || request.url.startsWith(webrtcPath + '?'))) ||
         (terminalEnabled && (request.url === '/.terminal' || request.url.startsWith('/.terminal?'))) ||
         (tunnelEnabled && (request.url === tunnelPath || request.url.startsWith(tunnelPath + '?') || request.url.startsWith('/tunnel/'))) ||
-        mashlibPaths.some(p => request.url === p || request.url.startsWith(p + '.'))) {
+        isMashlibPath)) {
       return;
     }
 
@@ -867,28 +934,32 @@ export function createServer(options = {}) {
   });
 
   // Pod creation endpoint with rate limiting
-  // Limit: 1 pod per IP per day to prevent resource exhaustion and namespace squatting
+  // Limited per IP per hour to prevent resource exhaustion and namespace squatting
   // Disabled in single-user mode
   if (singleUser) {
     fastify.post('/.pods', async (request, reply) => {
       return reply.code(403).send({ error: 'Forbidden', message: 'Pod creation disabled in single-user mode' });
     });
   } else {
-    fastify.post('/.pods', {
-      config: {
-        rateLimit: {
-          max: 1,
-          timeWindow: '1 day',
-          keyGenerator: (request) => request.ip
+    fastify.register(async (instance) => {
+      instance.post('/.pods', {
+        config: {
+          rateLimit: podRateLimit > 0 && {
+            max: podRateLimit,
+            timeWindow: '1 hour',
+            keyGenerator: (request) => request.ip
+          }
         }
-      }
-    }, handleCreatePod);
+      }, handleCreatePod);
+    });
   }
 
   // Mashlib CDN mode: redirect chunk requests to CDN
   if (mashlibEnabled && mashlibCdn) {
     const cdnBase = `https://unpkg.com/mashlib@${mashlibVersion}/dist`;
-    const chunkPattern = /^\/\d+\.mashlib\.min\.js(\.map)?$/;
+    // Lazy chunks are requested from the pod. mashlib 2.x names them
+    // 841.mashlib.min.js; 3.x names them 799.js, 410.js (#654).
+    const chunkPattern = /^\/\d+(\.mashlib\.min)?\.js(\.map)?$/;
 
     fastify.addHook('onRequest', async (request, reply) => {
       if (chunkPattern.test(request.url)) {
@@ -902,10 +973,11 @@ export function createServer(options = {}) {
   // Protects against resource exhaustion and abuse
   const writeRateLimit = {
     config: {
-      rateLimit: {
-        max: 60,
+      // Runs before the WAC hook has set request.webId, so it counts per IP.
+      rateLimit: writeRateLimitMax > 0 && {
+        max: writeRateLimitMax,
         timeWindow: '1 minute',
-        keyGenerator: (request) => request.webId || request.ip
+        keyGenerator: (request) => request.ip
       }
     }
   };
@@ -957,6 +1029,9 @@ export function createServer(options = {}) {
     // identity. GET/HEAD reach the LDP layer normally and serve the
     // file written by --provision-keys.
     '/.well-known/nostr.json',
+    // The pane loader (#652) is served from the package, never from
+    // storage; writes to its path are refused for the same reason.
+    PANE_LOADER_PATH,
   ]) {
     fastify.put(pat, methodNotAllowed);
     fastify.post(pat, methodNotAllowed);
@@ -978,6 +1053,18 @@ export function createServer(options = {}) {
       // LDP layer returns 404 because there's no on-disk file.
       instance.head('/.well-known/did/nostr/:pubkeyAndExt', wellKnownDidNostr);
     });
+  }
+
+  // The pane loader (#652): one static file from the package, served only
+  // when a data browser page can ask for it. Registered as a literal route
+  // so it wins over the LDP wildcard below; Fastify derives HEAD from GET.
+  // The page asks for it with ?v=<package version>, so it can be cached.
+  if (mashlibEnabled && panes.length) {
+    const paneLoaderSource = readFileSync(join(__dirname, 'mashlib', 'pane-loader.js'), 'utf8');
+    fastify.get(PANE_LOADER_PATH, async (request, reply) => reply
+      .header('Content-Type', 'text/javascript; charset=utf-8')
+      .header('Cache-Control', 'public, max-age=3600')
+      .send(paneLoaderSource));
   }
 
   // LDP routes - using wildcard routing
@@ -1006,16 +1093,18 @@ export function createServer(options = {}) {
   fastify.options('/*', { preHandler: appOptions }, handleOptions);
 
   // Write operations - rate limited
-  fastify.put('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePut);
-  fastify.delete('/*', { ...writeRateLimit, preHandler: notAppRoute }, handleDelete);
-  fastify.post('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePost);
-  fastify.patch('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePatch);
+  fastify.register(async (instance) => {
+    instance.put('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePut);
+    instance.delete('/*', { ...writeRateLimit, preHandler: notAppRoute }, handleDelete);
+    instance.post('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePost);
+    instance.patch('/*', { ...writeRateLimit, preHandler: notAppRoute }, handlePatch);
+    instance.post('/', writeRateLimit, handlePost);
+  });
 
   // Root route
   fastify.get('/', handleGet);
   fastify.head('/', handleHead);
   fastify.options('/', handleOptions);
-  fastify.post('/', writeRateLimit, handlePost);
 
   // Server-root landing page: seed /index.html and a public-read /.acl
   // on first start (skip-if-exists, so operator-provided files are
@@ -1092,6 +1181,7 @@ export function createServer(options = {}) {
                           : hasLegacy ? 'profile/card'
                           : 'profile/card.jsonld'; // fresh pod default
       const webId = `${podUri}${profileFile}#me`;
+      ownerWebId = webId;
       const profileExists = hasJsonLd || hasLegacy;
 
       if (!profileExists) {

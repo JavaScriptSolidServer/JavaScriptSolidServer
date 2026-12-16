@@ -150,3 +150,6 @@ src/mashlib-local/
 
 # Server data directory
 data/
+
+# Claude Code settings
+.claude/

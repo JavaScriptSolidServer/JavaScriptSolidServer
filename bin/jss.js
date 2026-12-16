@@ -10,6 +10,7 @@
  */
 
 import { Command } from 'commander';
+import { sortPanes } from '../src/mashlib/index.js';
 import { createServer } from '../src/server.js';
 import { loadConfig, saveConfig, printConfig, defaults, parsePluginFlag } from '../src/config.js';
 import { createInvite, listInvites, revokeInvite } from '../src/idp/invites.js';
@@ -105,7 +106,8 @@ program
   .option('--mashlib-cdn', 'Enable Mashlib data browser (CDN mode)')
   .option('--mashlib-module <url>', 'Enable ES module data browser from a URL')
   .option('--no-mashlib', 'Disable Mashlib data browser')
-  .option('--mashlib-version <version>', 'Mashlib version for CDN mode (default: 2.0.0)')
+  .option('--mashlib-version <version>', 'Mashlib version for CDN mode (default: 3.1.0)')
+  .option('--panes <urls>', 'Comma-separated pane module URLs the data browser loads at start-up')
   .option('--git', 'Enable Git HTTP backend (clone/push support)')
   .option('--no-git', 'Disable Git HTTP backend')
   .option('--cors-proxy', 'Enable CORS proxy at /proxy?url=... for browser apps (WAC-gated)')
@@ -132,6 +134,9 @@ program
   .option('--ap-display-name <name>', 'ActivityPub display name')
   .option('--ap-summary <text>', 'ActivityPub bio/summary')
   .option('--ap-nostr-pubkey <hex>', 'Nostr pubkey for identity linking')
+  .option('--write-rate-limit <n>', 'Writes allowed per client address per minute, per method (default 600, 0 = no limit)')
+  .option('--pod-rate-limit <n>', 'Sign-up requests allowed per client address per hour, on POST /.pods and on the registration form (default 5, 0 = no limit)')
+  .option('--trust-proxy <value>', 'Proxies whose X-Forwarded-* headers are believed: loopback (default), addresses/CIDRs, a hop count, true or false')
   .option('--invite-only', 'Require invite code for registration')
   .option('--no-invite-only', 'Allow open registration')
   .option('--single-user', 'Single-user mode (creates pod on startup, disables registration)')
@@ -230,6 +235,9 @@ program
         notifications: config.notifications,
         idp: config.idp,
         idpIssuer: idpIssuer,
+        // Only an address the operator gave: a guessed one, or an external
+        // IdP's, is not this server's public name (#666).
+        publicHost: config.baseDomain || (config.idp ? config.idpIssuer : null),
         ssl: config.ssl ? {
           key: await fs.readFile(config.sslKey),
           cert: await fs.readFile(config.sslCert),
@@ -241,6 +249,7 @@ program
         mashlibCdn: config.mashlibCdn,
         mashlibVersion: config.mashlibVersion,
         mashlibModule: config.mashlibModule,
+        panes: config.panes,
         git: config.git,
         corsProxy: config.corsProxy,
         corsProxyMaxBytes: config.corsProxyMaxBytes,
@@ -260,6 +269,9 @@ program
         apSummary: config.apSummary,
         apNostrPubkey: config.apNostrPubkey,
         inviteOnly: config.inviteOnly,
+        writeRateLimit: config.writeRateLimit,
+        podRateLimit: config.podRateLimit,
+        trustProxy: config.trustProxy,
         webidTls: config.webidTls,
         singleUser: config.singleUser,
         singleUserName: config.singleUserName,
@@ -303,6 +315,13 @@ program
           console.log(`  Mashlib: local (data browser enabled)`);
         }
         if (config.mashlibModule) console.log(`  Mashlib module: ${config.mashlibModule}`);
+        {
+          const { urls, dropped } = sortPanes(config.panes);
+          const paneMode = config.mashlibCdn || config.mashlibModule;
+          if (urls.length && paneMode) console.log(`  Panes: ${urls.join(', ')}`);
+          if (urls.length && !paneMode) console.log('  Panes: ignored (--panes needs --mashlib-cdn or --mashlib-module)');
+          for (const d of dropped) console.log(`  Panes: ignored "${d}" (not an http(s) URL or an absolute path)`);
+        }
         if (config.git) console.log('  Git: enabled (clone/push support)');
         if (config.corsProxy) console.log('  CORS proxy: enabled (/proxy?url=..., WAC-gated)');
         if (config.nostr) console.log(`  Nostr: enabled (${config.nostrPath})`);

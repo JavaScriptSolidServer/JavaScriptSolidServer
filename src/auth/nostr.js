@@ -25,6 +25,8 @@
  *      agent identity (the original behavior).
  */
 
+import { isIP } from 'net';
+import { isPrivateIP } from '../utils/ssrf.js';
 import { verifyEvent, getEventHash } from '../nostr/event.js';
 import crypto from 'crypto';
 import { resolveDidNostrToWebId } from './did-nostr.js';
@@ -66,6 +68,20 @@ function isGitSmartHttp(request) {
     return method === 'POST' && /^application\/x-git-(upload|receive)-pack-request/.test(type);
   }
   return false;
+}
+
+// True when `url` is on `publicHost`, one of its subdomains, or a local address:
+// this machine, a private network IP or a .local name. Without a configured
+// publicHost there is nothing to compare with.
+function isOwnHost(url, publicHost) {
+  if (!publicHost) return true;
+  let host;
+  try { host = new URL(url).hostname; } catch { return false; }
+  if (host === publicHost || host.endsWith('.' + publicHost)) return true;
+  if (host === 'localhost' || host.endsWith('.local')) return true;
+  // isIP first: isPrivateIP goes by prefix, and 10.example.com is a name.
+  const ip = host.replace(/^\[|\]$/g, '');
+  return isIP(ip) !== 0 && isPrivateIP(ip);
 }
 
 // Replay cache: event ids accepted inside the timestamp window (#643). An
@@ -278,6 +294,13 @@ export async function verifyNostrAuth(request) {
 
   if (!urlMatches) {
     return { webId: null, error: `URL mismatch: event URL "${eventUrl}" does not match request URL "${fullUrl}"` };
+  }
+
+  // The request's host comes from headers the sender controls, so the match
+  // above cannot tell that the event was signed for this server. When the
+  // operator has said what this server is called, hold the event to it (#666).
+  if (!isOwnHost(eventUrl, request.server?.publicHost)) {
+    return { webId: null, error: 'Event was signed for a different server' };
   }
 
   // Validate method tag matches request method (NIP-98: MUST). Git routes

@@ -47,8 +47,11 @@ export const defaults = {
   // Mashlib data browser
   mashlib: false,
   mashlibCdn: false,
-  mashlibVersion: '2.0.0',
+  mashlibVersion: '3.1.0',
   mashlibModule: false,
+  // Pane module URLs the data browser loads at start-up (#652):
+  // an array, or a comma-separated string. Empty: off.
+  panes: null,
 
   // Git HTTP backend
   git: false,
@@ -111,6 +114,14 @@ export const defaults = {
   // Storage quota (bytes) - 50MB default
   defaultQuota: 50 * 1024 * 1024,
 
+  // Rate limits per client address; 0 turns one off (#672)
+  writeRateLimit: 600,  // PUT/POST/PATCH/DELETE per minute, counted per method
+  podRateLimit: 5,      // new accounts per hour, POST /.pods and /idp/register each
+
+  // Proxies whose X-Forwarded-* headers are believed (#356): 'loopback',
+  // a comma-separated list of addresses/CIDRs, a hop count, true or false
+  trustProxy: 'loopback',
+
   // Public mode - skip WAC, allow unauthenticated access
   public: false,
 
@@ -169,6 +180,7 @@ const envMap = {
   JSS_MASHLIB_CDN: 'mashlibCdn',
   JSS_MASHLIB_VERSION: 'mashlibVersion',
   JSS_MASHLIB_MODULE: 'mashlibModule',
+  JSS_PANES: 'panes',
   JSS_GIT: 'git',
   JSS_CORS_PROXY: 'corsProxy',
   JSS_CORS_PROXY_MAX_BYTES: 'corsProxyMaxBytes',
@@ -195,6 +207,9 @@ const envMap = {
   JSS_PROVISION_KEYS: 'provisionKeys',
   JSS_WEBID_TLS: 'webidTls',
   JSS_DEFAULT_QUOTA: 'defaultQuota',
+  JSS_WRITE_RATE_LIMIT: 'writeRateLimit',
+  JSS_POD_RATE_LIMIT: 'podRateLimit',
+  JSS_TRUST_PROXY: 'trustProxy',
   JSS_PUBLIC: 'public',
   JSS_READ_ONLY: 'readOnly',
   JSS_LIVE_RELOAD: 'liveReload',
@@ -222,6 +237,32 @@ export function parseSize(str) {
   const unit = (match[2] || 'B').toUpperCase();
   const multipliers = { B: 1, KB: 1024, MB: 1024**2, GB: 1024**3, TB: 1024**4 };
   return Math.floor(num * (multipliers[unit] || 1));
+}
+
+/**
+ * Resolve a rate limit option to a whole number, falling back to its default.
+ * A typo must not quietly turn a limit off, so anything else throws.
+ */
+export function parseRateLimit(value, key) {
+  if (value === undefined || value === null) return defaults[key];
+  const num = typeof value === 'string' && value.trim() ? Number(value) : value;
+  if (!Number.isInteger(num) || num < 0) {
+    throw new Error(`Invalid ${key} '${value}': use a whole number, or 0 for no limit`);
+  }
+  return num;
+}
+
+/**
+ * Resolve the trustProxy option to the form Fastify takes. Environment
+ * variables and CLI flags arrive as strings.
+ */
+export function parseTrustProxy(value) {
+  if (value === undefined || value === null || value === '') return defaults.trustProxy;
+  if (typeof value !== 'string') return value;
+  const str = value.trim();
+  if (str.toLowerCase() === 'true') return true;
+  if (str.toLowerCase() === 'false') return false;
+  return /^\d+$/.test(str) ? Number(str) : str;
 }
 
 /**

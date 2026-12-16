@@ -15,6 +15,8 @@
  * static-site exporters — and gives Phase 2 a zero-network fast path.
  */
 
+import { readFileSync } from 'node:fs';
+
 /**
  * Cap on how much JSON-LD we'll inline. A 256 KB resource fits any
  * realistic profile, type index, or container listing. Above that we
@@ -246,15 +248,240 @@ export function roundTripOptimizationScript() {
 }
 
 /**
+ * Panes loaded at start-up (#652).
+ *
+ * The server can be given a list of pane module URLs (`--panes`). Each is
+ * an ES module whose default export is a SolidOS pane. The data browser
+ * page loads and registers them before it starts SolidOS, so they are in
+ * the registry at first render and mashlib itself is unchanged.
+ *
+ * The loader is pane-loader (https://github.com/melvincarvalho/pane-loader),
+ * shipped beside this file and served at PANE_LOADER_PATH.
+ */
+export const PANE_LOADER_PATH = '/.well-known/jss/pane-loader.js';
+
+/** How long the page waits for panes before starting SolidOS anyway. */
+export const PANE_LOAD_TIMEOUT_MS = 5000;
+
+// The loader URL carries the package version, so a browser or proxy cache
+// never pairs a new page with an old loader after an upgrade.
+let loaderVersion = '0';
+try {
+  loaderVersion = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version || '0';
+} catch { /* unversioned URL: still correct, only less cache-friendly */ }
+const PANE_LOADER_URL = `${PANE_LOADER_PATH}?v=${encodeURIComponent(loaderVersion)}`;
+
+/**
+ * Turn the `panes` option into a clean list of URLs. Accepts an array or
+ * a comma-separated string (CLI flag, env var). Keeps http(s) URLs and
+ * absolute paths on this server; anything else is dropped, so a typo
+ * cannot become a relative import from whatever page is on show.
+ *
+ * The string form splits on every comma. A pane URL that contains a comma
+ * has to be given in the array form (config file).
+ * @param {string[]|string|undefined|null|false} value
+ * @returns {string[]}
+ */
+export function normalizePanes(value) {
+  return sortPanes(value).urls;
+}
+
+/**
+ * As normalizePanes, and also says which entries were dropped, so the CLI
+ * can tell the operator instead of ignoring them silently.
+ * @param {string[]|string|undefined|null|false} value
+ * @returns {{urls: string[], dropped: string[]}}
+ */
+export function sortPanes(value) {
+  const urls = [];
+  const dropped = [];
+  if (!value) return { urls, dropped };
+  const list = Array.isArray(value) ? value : String(value).split(',');
+  for (const item of list) {
+    const url = typeof item === 'string' ? item.trim() : item;
+    if (url === '') continue;
+    const ok = typeof url === 'string' &&
+      (/^https?:\/\/[^\s]+$/i.test(url) || /^\/(?!\/)[^\s]*$/.test(url));
+    if (!ok) { dropped.push(String(url)); continue; }
+    if (!urls.includes(url)) urls.push(url);
+  }
+  return { urls, dropped };
+}
+
+/** JSON for use inside an inline script: no `<`, so no early `</script>`. */
+function scriptJson(value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+/**
+ * Load the configured panes, then start SolidOS. This function is written
+ * into the page as source (`toString()`), so it uses nothing from this
+ * module and is exported only so that it can be tested.
+ *
+ * - It always starts SolidOS, once: when every pane has been dealt with or
+ *   after `timeoutMs`, whichever comes first. A loader that cannot be
+ *   imported is logged and SolidOS starts without panes.
+ * - All pane modules are fetched at once, so a slow or dead host delays
+ *   only its own pane, never the ones listed after it.
+ * - Panes are registered in the order configured. One that is still
+ *   loading at `timeoutMs` is registered when it arrives; the registry is
+ *   read at render time, so it is offered from the next view drawn, and
+ *   the view already on show is not redrawn under the person using it.
+ *
+ * @param {string[]} urls pane module URLs
+ * @param {string} loaderUrl URL of pane-loader.js
+ * @param {number} timeoutMs longest wait before SolidOS starts
+ * @param {(url: string) => Promise<object>} [load] import function (tests)
+ * @returns {Promise<void>} settles when SolidOS has been started
+ */
+export function jssStartDataBrowser(urls, loaderUrl, timeoutMs, load) {
+  load = load || function (url) { return import(url); };
+  var started = false;
+  function start() { if (!started) { started = true; panes.runDataBrowser(); } }
+  var gate = new Promise(function (resolve) { setTimeout(resolve, timeoutMs); });
+  gate.then(start);
+  return load(loaderUrl).then(function (loader) {
+    function add(url) {
+      return loader.loadPane(url).then(function (r) {
+        if (r.ok) console.info('[jss] pane "' + r.name + '" loaded from ' + url + (started ? ' (after start-up)' : ''));
+        else console.warn('[jss] pane skipped: ' + url + ': ' + r.reason);
+      });
+    }
+    var arrived = urls.map(function () { return false; });
+    var fetched = urls.map(function (url, i) {
+      // Warm the module cache; loadPane imports the same URL again from it.
+      return load(url).then(function () {}, function () {}).then(function () { arrived[i] = true; });
+    });
+    var chain = Promise.resolve();
+    urls.forEach(function (url, i) {
+      chain = chain
+        .then(function () { return Promise.race([fetched[i], gate]); })
+        .then(function () {
+          if (arrived[i]) return add(url);
+          fetched[i].then(function () { return add(url); });
+        });
+    });
+    return chain;
+  }).catch(function (e) {
+    console.warn('[jss] panes not loaded: ' + (e && e.message ? e.message : e));
+  }).then(start);
+}
+
+/** The inline source for the page: the function above, and its call. */
+function paneStartScript(paneUrls) {
+  return {
+    fn: `\n${jssStartDataBrowser.toString()}\n`,
+    call: `jssStartDataBrowser(${scriptJson(paneUrls)}, ${scriptJson(PANE_LOADER_URL)}, ${PANE_LOAD_TIMEOUT_MS})`
+  };
+}
+
+/** Longest wait, in module mode, for the entry point to put the pane registry on the page. */
+export const PANE_REGISTRY_WAIT_MS = 30000;
+
+/**
+ * Module mode (#658): the entry point starts SolidOS itself, so the page
+ * cannot load panes first. This waits for the registry the entry point
+ * puts on the page (`panes.register`), then hands the list to the loader,
+ * whose `loadPanes` registers each pane and redraws the subject on show
+ * so that the new panes are offered. Serialized into the page with
+ * `toString()`, so it must be self-contained and plain ES5-style.
+ *
+ * - The pane modules are fetched straight away, so that they are in the
+ *   module cache by the time the registry is there.
+ * - A registry that never appears (an entry point that is not SolidOS) is
+ *   reported once, after `waitMs`.
+ *
+ * @param {string[]} urls pane module URLs
+ * @param {string} loaderUrl URL of pane-loader.js
+ * @param {number} waitMs longest wait for the registry
+ * @param {(url: string) => Promise<object>} [load] import function (tests)
+ * @returns {Promise<void>} settles when the panes are in, or given up on
+ */
+export function jssAddPanes(urls, loaderUrl, waitMs, load) {
+  load = load || function (url) { return import(url); };
+  urls.forEach(function (url) { load(url).then(function () {}, function () {}); });
+  var began = Date.now();
+  return new Promise(function (resolve) {
+    (function look() {
+      var p = globalThis.panes;
+      if (p && typeof p.register === 'function') return resolve(true);
+      if (Date.now() - began >= waitMs) return resolve(false);
+      setTimeout(look, 50);
+    })();
+  }).then(function (ready) {
+    if (!ready) {
+      console.warn('[jss] panes not loaded: no SolidOS pane registry on this page after ' + waitMs + ' ms');
+      return;
+    }
+    return load(loaderUrl).then(function (loader) { return loader.loadPanes(urls); }).then(function () {});
+  }).catch(function (e) {
+    console.warn('[jss] panes not loaded: ' + (e && e.message ? e.message : e));
+  });
+}
+
+/** The inline module for the module page: the function above, and its call. */
+function paneAddScript(paneUrls) {
+  return `\n<script type="module">\n${jssAddPanes.toString()}\njssAddPanes(${scriptJson(paneUrls)}, ${scriptJson(PANE_LOADER_URL)}, ${PANE_REGISTRY_WAIT_MS});\n</script>`;
+}
+
+/**
+ * mashlib 3.x keeps the height of its header in `--app-header-height`,
+ * which its layout reads (#660). The header is put on the page by
+ * `runDataBrowser`, which with `--panes` runs after the panes have loaded,
+ * so this waits for it. Serialized into the page with `toString()`, so it
+ * must be self-contained and plain ES5-style.
+ */
+export function jssSyncHeaderHeight() {
+  function watch(header) {
+    function sync() {
+      var height = header.getBoundingClientRect().height;
+      if (height > 0) {
+        var rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        document.documentElement.style.setProperty('--app-header-height', (height / rootFontSize) + 'rem');
+      }
+    }
+    sync();
+    if ('ResizeObserver' in window) new ResizeObserver(sync).observe(header);
+    else window.addEventListener('resize', sync);
+  }
+  var found = document.getElementById('mainSolidUiHeader');
+  if (found) return watch(found);
+  if (!('MutationObserver' in window)) return;
+  var seen = new MutationObserver(function () {
+    var header = document.getElementById('mainSolidUiHeader');
+    if (!header) return;
+    seen.disconnect();
+    watch(header);
+  });
+  seen.observe(document.body, { childList: true, subtree: true });
+  // A page whose header never appears keeps the stylesheet's own height.
+  setTimeout(function () { seen.disconnect(); }, 30000);
+}
+
+/** True for a mashlib version of 3 or later, whose page differs from 2.x (#660). */
+export function isMashlib3(version) {
+  const major = parseInt(String(version || '').replace(/^[^0-9]*/, ''), 10);
+  return Number.isFinite(major) && major >= 3;
+}
+
+/**
  * Generate Mashlib databrowser HTML
  *
  * @param {string} resourceUrl - The URL of the resource being viewed
- * @param {string} cdnVersion - If provided, load mashlib from unpkg CDN (e.g., "2.0.0")
+ * @param {string} cdnVersion - If provided, load mashlib from unpkg CDN (e.g., "3.1.0").
+ *   A version of 3 or later gets the 3.x page; an earlier one the 2.x page (#660).
  * @param {object} [opts]
  * @param {string|Buffer} [opts.embedJsonLd] - JSON-LD body to inline
  *   as a `<script type="application/ld+json">` data island. Accepts a
  *   UTF-8 string or a Buffer (coerced via `String()`). Honors a 256 KB
  *   size cap; oversize payloads are silently dropped. Phase 1 of #7.
+ * @param {string[]|string} [opts.panes] - Pane module URLs to load and
+ *   register before SolidOS starts (#652). Empty or absent: the page is
+ *   unchanged. Module mode has its own way in: see
+ *   `generateModuleDatabrowserHtml` (#658).
  * @param {boolean} [opts.roundTripOptimization=true] - Inline a small
  *   reader script that lets rdflib-based clients (mashlib and friends)
  *   resolve `fetcher.load(uri)` from the data island instead of issuing
@@ -265,20 +492,41 @@ export function roundTripOptimizationScript() {
 export function generateDatabrowserHtml(resourceUrl, cdnVersion = null, opts = {}) {
   const island = dataIsland(resourceUrl, opts.embedJsonLd);
   const reader = opts.roundTripOptimization === false ? '' : roundTripOptimizationScript();
+  const paneUrls = normalizePanes(opts.panes);
+  // With no panes configured the page is exactly what it was before #652.
+  const paneStart = paneUrls.length ? paneStartScript(paneUrls) : null;
+  const start = paneStart ? paneStart.call : 'panes.runDataBrowser()';
+  const startFn = paneStart ? paneStart.fn : '';
   if (cdnVersion) {
     // CDN mode - use script.onload to ensure mashlib is fully loaded before init
     // This avoids race conditions with defer + DOMContentLoaded
     const cdnBase = `https://unpkg.com/mashlib@${cdnVersion}/dist`;
+    if (isMashlib3(cdnVersion)) {
+      // The 3.x page (#660): upstream's databrowser.html, loaded the same way as below.
+      return `<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>SolidOS</title>
+<link href="${cdnBase}/mash.css" rel="stylesheet"></head>
+<body id="PageBody" data-app-shell="databrowser">${island}${reader}<solid-ui-provider><a href="#MainContent" class="skip-link">Skip to main content</a><div class="app-main" tabindex="-1" aria-live="polite"><div class="app-shell"><main id="MainContent" class="app-view"><div id="OutlineView" class="outline-view" aria-label="Resource browser"></div></main></div></div></solid-ui-provider>
+<script>${startFn}
+${jssSyncHeaderHeight.toString()}
+(function() {
+  var s = document.createElement('script');
+  s.src = '${cdnBase}/mashlib.min.js';
+  s.onload = function() { ${start}; jssSyncHeaderHeight(); };
+  s.onerror = function() { document.body.innerHTML = '<p>Failed to load Mashlib from CDN</p>'; };
+  document.head.appendChild(s);
+})();
+</script></body></html>`;
+    }
     return `<!doctype html><html><head><meta charset="utf-8"/><title>SolidOS Web App</title>
 <link href="${cdnBase}/mash.css" rel="stylesheet"></head>
 <body id="PageBody">${island}${reader}<header id="PageHeader"></header>
 <div class="TabulatorOutline" id="DummyUUID" role="main"><table id="outline"></table><div id="GlobalDashboard"></div></div>
 <footer id="PageFooter"></footer>
-<script>
+<script>${startFn}
 (function() {
   var s = document.createElement('script');
   s.src = '${cdnBase}/mashlib.min.js';
-  s.onload = function() { panes.runDataBrowser(); };
+  s.onload = function() { ${start}; };
   s.onerror = function() { document.body.innerHTML = '<p>Failed to load Mashlib from CDN</p>'; };
   document.head.appendChild(s);
 })();
@@ -286,8 +534,8 @@ export function generateDatabrowserHtml(resourceUrl, cdnVersion = null, opts = {
   }
 
   // Local mode - use defer (reliable when served locally)
-  return `<!doctype html><html><head><meta charset="utf-8"/><title>SolidOS Web App</title><script>document.addEventListener('DOMContentLoaded', function() {
-        panes.runDataBrowser()
+  return `<!doctype html><html><head><meta charset="utf-8"/><title>SolidOS Web App</title><script>${startFn}document.addEventListener('DOMContentLoaded', function() {
+        ${start}
       })</script><script defer="defer" src="/mashlib.min.js"></script><link href="/mash.css" rel="stylesheet"></head><body id="PageBody">${island}${reader}<header id="PageHeader"></header><div class="TabulatorOutline" id="DummyUUID" role="main"><table id="outline"></table><div id="GlobalDashboard"></div></div><footer id="PageFooter"></footer></body></html>`;
 }
 
@@ -299,6 +547,9 @@ export function generateDatabrowserHtml(resourceUrl, cdnVersion = null, opts = {
  * @param {object} [opts]
  * @param {string|Buffer} [opts.embedJsonLd] - JSON-LD body for the
  *   data island, same contract as `generateDatabrowserHtml`. Phase 1 of #7.
+ * @param {string[]|string} [opts.panes] - Pane module URLs to register
+ *   once the entry point has put the pane registry on the page (#658).
+ *   Empty or absent: the page is unchanged.
  * @param {boolean} [opts.roundTripOptimization=true] - Inline reader
  *   script (#346); see `generateDatabrowserHtml` for details.
  * @returns {string} HTML content
@@ -307,12 +558,15 @@ export function generateModuleDatabrowserHtml(moduleUrl, resourceUrl = '', opts 
   const cssUrl = moduleUrl.replace(/\.js$/, '.css');
   const island = dataIsland(resourceUrl, opts.embedJsonLd);
   const reader = opts.roundTripOptimization === false ? '' : roundTripOptimizationScript();
+  const paneUrls = normalizePanes(opts.panes);
+  // With no panes configured the page is exactly what it was before #658.
+  const addPanes = paneUrls.length ? paneAddScript(paneUrls) : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Solid Data Browser</title>
 <link rel="stylesheet" href="${cssUrl}"></head>
 <body>${island}${reader}<div id="mashlib"></div>
-<script type="module" src="${moduleUrl}"></script>
+<script type="module" src="${moduleUrl}"></script>${addPanes}
 </body></html>`;
 }
 

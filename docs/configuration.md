@@ -43,7 +43,7 @@ createServer({
   baseDomain: null,    // Base domain for subdomains (e.g., "example.com")
   mashlib: false,      // Enable Mashlib data browser - local mode (default: false)
   mashlibCdn: false,   // Enable Mashlib data browser - CDN mode (default: false)
-  mashlibVersion: '2.0.0', // Mashlib version for CDN mode
+  mashlibVersion: '3.1.0', // Mashlib version for CDN mode
 });
 ```
 
@@ -146,13 +146,17 @@ Server: pub http://localhost:4443/alice/public/data.json  (on change)
 | `--mashlib` | Enable Mashlib (local mode) | false |
 | `--mashlib-cdn` | Enable Mashlib (CDN mode) | false |
 | `--mashlib-module <url>` | Enable ES module data browser from a URL | - |
-| `--mashlib-version <ver>` | Mashlib CDN version | 2.0.0 |
+| `--mashlib-version <ver>` | Mashlib CDN version | 3.1.0 |
+| `--panes <urls>` | Comma-separated pane module URLs the data browser loads at start-up | - |
 | `--solidos-ui` | Enable modern SolidOS UI (requires --mashlib) | false |
 | `--git` | Enable Git HTTP backend | false |
 | `--nostr` | Enable Nostr relay | false |
 | `--nostr-path <path>` | Nostr relay WebSocket path | /relay |
 | `--nostr-max-events <n>` | Max events in relay memory | 1000 |
 | `--invite-only` | Require invite code for registration | false |
+| `--write-rate-limit <n>` | Writes per client address per minute, counted per method (0 = no limit) | 600 |
+| `--pod-rate-limit <n>` | Sign-up requests per client address per hour, on `POST /.pods` and on the registration form (0 = no limit) | 5 |
+| `--trust-proxy <value>` | Proxies whose `X-Forwarded-*` headers are believed ([details](#rate-limits-and-reverse-proxies)) | loopback |
 | `--webid-tls` | Enable WebID-TLS client certificate auth | false |
 | `--default-quota <size>` | Default storage quota per pod (e.g., 50MB) | 50MB |
 | `--activitypub` | Enable ActivityPub federation | false |
@@ -306,6 +310,21 @@ JSS_SINGLE_USER=true jss start --idp
 The password is only consulted on the first start — once an account exists, subsequent restarts skip the seed step and never overwrite it. The password is never written to the saved config file (`.jss/config`).
 
 
+## Rate limits and reverse proxies
+
+Login, account, sign-up and write requests are limited per client address. Over the limit, the server answers `429` with a `Retry-After` header. `--write-rate-limit` and `--pod-rate-limit` (`JSS_WRITE_RATE_LIMIT`, `JSS_POD_RATE_LIMIT`) adjust two of them; the login and account limits are fixed.
+
+Behind a reverse proxy the client address comes from `X-Forwarded-For`. Clients can send that header too, so it is only believed from a proxy on the same machine by default. **If your proxy runs anywhere else, including on the host while JSS runs in a container, set `--trust-proxy`** (`JSS_TRUST_PROXY`) to its address or network:
+
+```bash
+jss start --trust-proxy 10.0.0.5
+jss start --trust-proxy "10.0.0.5, 172.16.0.0/12"
+```
+
+Without it, all clients behind that proxy share one limit, and `X-Forwarded-Proto` and `X-Forwarded-Host` are ignored, so generated URLs may start with `http://`. The proxy must set `X-Forwarded-For` itself (HAProxy: `option forwardfor`).
+
+`--trust-proxy true` believes the header from anyone, which lets a client avoid the limits.
+
 ## Invite-Only Registration
 
 Control who can create accounts by requiring invite codes:
@@ -313,6 +332,16 @@ Control who can create accounts by requiring invite codes:
 ```bash
 jss start --idp --invite-only
 ```
+
+The code is asked for on the registration form. Scripts send it to `POST /.pods` as `invite`:
+
+```bash
+curl -X POST http://localhost:4443/.pods \
+  -H "Content-Type: application/json" \
+  -d '{"name": "alice", "email": "alice@example.com", "password": "secret123", "invite": "ABCD1234"}'
+```
+
+Without a valid code the answer is `403`.
 
 ### Managing Invite Codes
 
@@ -340,13 +369,13 @@ jss invite revoke ABCD1234
 | Mode | Registration | Pod Creation |
 |------|--------------|--------------|
 | Open (default) | Anyone can register | Anyone can create pods |
-| Invite-only | Requires valid invite code | Via registration only |
+| Invite-only | Requires valid invite code | Requires valid invite code |
 
 When `--invite-only` is enabled:
 - The registration page shows an "Invite Code" field
 - Invalid or expired codes are rejected with an error
-- Each use decrements the invite's remaining uses
-- Depleted invites are automatically removed
+- A use is counted only when an account is created
+- Used-up codes are refused, and stay in `jss invite list` until revoked
 
 Invite codes are stored in `.server/invites.json` in your data directory.
 
