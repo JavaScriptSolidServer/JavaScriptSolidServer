@@ -235,6 +235,9 @@ program
         notifications: config.notifications,
         idp: config.idp,
         idpIssuer: idpIssuer,
+        // Only an address the operator gave: a guessed one, or an external
+        // IdP's, is not this server's public name (#666).
+        publicHost: config.baseDomain || (config.idp ? config.idpIssuer : null),
         ssl: config.ssl ? {
           key: await fs.readFile(config.sslKey),
           cert: await fs.readFile(config.sslCert),

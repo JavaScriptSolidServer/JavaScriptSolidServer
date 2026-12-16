@@ -42,6 +42,19 @@ import { assertProvisionKeysCompatible } from './keys/provision.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /**
+ * The bare hostname in a configured host, host:port or URL, as URL parsing
+ * writes it, or null.
+ */
+function hostnameOf(value) {
+  if (!value) return null;
+  try {
+    return new URL(/^https?:\/\//i.test(value) ? value : `http://${value}`).hostname;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Create and configure Fastify server
  * @param {object} options - Server options
  * @param {boolean} options.logger - Enable logging (default true)
@@ -53,6 +66,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
  * @param {string} options.root - Data directory path (default from env or ./data)
  * @param {boolean} options.subdomains - Enable subdomain-based pods for XSS protection (default false)
  * @param {string} options.baseDomain - Base domain for subdomain pods (e.g., "example.com")
+ * @param {string} options.publicHost - This server's public host or URL. NIP-98 events
+ *   signed for another server are refused; unset means no such check (#666)
  * @param {boolean} options.git - Enable Git HTTP backend for clone/push (default false)
  * @param {boolean} options.nostr - Enable Nostr relay (default false)
  * @param {string} options.nostrPath - Nostr relay WebSocket path (default '/relay')
@@ -349,6 +364,12 @@ export function createServer(options = {}) {
   fastify.decorateRequest('inviteOnly', null);
   // read by the NIP-98 verifier: the lenient git rules apply only while git is on (#643)
   fastify.decorate('gitEnabled', gitEnabled);
+  // read by the NIP-98 verifier: the name this server was configured with (#666)
+  const publicHost = hostnameOf(options.publicHost);
+  if (options.publicHost && !publicHost) {
+    console.warn(`Warning: cannot read '${options.publicHost}' as this server's address, so Nostr logins signed for other servers are not refused.`);
+  }
+  fastify.decorate('publicHost', publicHost);
   fastify.decorateRequest('subdomainsEnabled', null);
   fastify.decorateRequest('baseDomain', null);
   fastify.decorateRequest('podName', null);
