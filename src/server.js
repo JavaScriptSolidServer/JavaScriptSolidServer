@@ -820,7 +820,6 @@ export function createServer(options = {}) {
       request.appPathExempt = true;
       return;
     }
-    if (request.method === 'OPTIONS') return;
     // The built-in exemptions below are for requests with their own route.
     // One that matched the LDP wildcard instead goes to pod storage, so it
     // gets the WAC check like any other resource (#670).
@@ -835,6 +834,7 @@ export function createServer(options = {}) {
       request.appPathExempt = true;
       return;
     }
+    if (request.method === 'OPTIONS') return;
     if (!reachesStorage && (
         request.url === '/.pods' ||
         request.url === '/.notifications' ||

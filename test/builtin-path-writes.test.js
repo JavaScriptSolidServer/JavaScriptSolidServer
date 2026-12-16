@@ -145,6 +145,15 @@ describe('built-in paths, access that must keep working', () => {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
       });
       assert.strictEqual(login.status, 400);
+      // A preflight answers the same whether or not a file exists there.
+      await fs.outputFile(path.join(DATA, 'idp/probe.txt'), 'x');
+      for (const target of ['/idp/probe.txt', '/idp/nope', '/idp/credentials']) {
+        const res = await fetch(baseUrl + target, { method: 'OPTIONS', headers: { Origin: 'https://app.example' } });
+        assert.strictEqual(res.status, 204, target);
+        assert.strictEqual(res.headers.get('link'), null, target);
+        assert.strictEqual(res.headers.get('access-control-allow-origin'), 'https://app.example', target);
+        assert.match(res.headers.get('access-control-allow-methods'), /POST/, target);
+      }
     } finally {
       await stopTestServer();
     }
