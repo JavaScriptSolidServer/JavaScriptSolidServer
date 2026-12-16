@@ -86,6 +86,17 @@ for (const [label, signUp] of [['POST /idp/register', viaForm], ['POST /.pods', 
       await fs.remove(`./data/${name}`);
       assert.ok(!(await signUp({ name, invite: code })).created);
       assert.strictEqual(await usesOf(code), 1);
+      assert.ok(!await fs.pathExists(`./data/${name}`), 'no half-made pod left behind');
+    });
+
+    it('gives a name to one of several sign-ups at once, and keeps its pod', async () => {
+      const { code } = await createInvite({ maxUses: 10 });
+      const name = newName();
+      const results = await Promise.all(Array.from({ length: 5 }, (_, i) =>
+        signUp({ name, email: `${name}-${i}@example.com`, invite: code })));
+      assert.strictEqual(results.filter(r => r.created).length, 1);
+      assert.ok(await fs.pathExists(`./data/${name}/profile/card.jsonld`), 'the pod is still there');
+      assert.strictEqual(await usesOf(code), 1);
     });
 
     it('lets a code through no more than maxUses times at once', async () => {
@@ -146,6 +157,8 @@ describe('invite codes', () => {
     await fs.remove(file);
     const { code } = await createInvite();
     assert.strictEqual(await mode(), '600', 'a new file');
+    // Written in place: a replaced file could change owner.
+    const { ino } = await fs.stat(file);
     // An operator's own choice survives every kind of write.
     for (const chosen of [0o600, 0o640]) {
       await fs.chmod(file, chosen);
@@ -156,7 +169,8 @@ describe('invite codes', () => {
     }
     await revokeInvite(code);
     assert.strictEqual(await mode(), '640');
-    assert.deepStrictEqual((await fs.readdir('./data/.server')).filter(f => f !== 'invites.json'), []);
+    assert.strictEqual((await fs.stat(file)).ino, ino);
+    assert.deepStrictEqual(await fs.readdir('./data/.server'), ['invites.json']);
   });
 
   it('the CLI makes codes that work, with --uses (#304)', async () => {

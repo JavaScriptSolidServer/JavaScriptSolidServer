@@ -418,6 +418,14 @@ export async function handleCreatePod(request, reply) {
     }
   }
 
+  // One sign-up per name at a time, here and on the registration form. The
+  // rollbacks below could otherwise remove a pod another request just made.
+  return storage.withLock(`/${name.toLowerCase()}`, () =>
+    provisionPod(request, reply, { name, email, password, provisionKeys, invite }));
+}
+
+async function provisionPod(request, reply, { name, email, password, provisionKeys, invite }) {
+  const idpEnabled = request.idpEnabled;
   const podPath = `/${name}/`;
 
   // Check if pod already exists

@@ -53,16 +53,10 @@ export async function loadInvites() {
  */
 async function saveInvites(invites) {
   await ensureServerDir();
-  // Written aside and renamed, so a reader never sees half a file.
-  // Codes are credentials: a new file is owner-only, and an existing one keeps
-  // its mode and owner (the CLI may run as another user than the server).
-  const target = getInvitesPath();
-  const tmp = `${target}.${process.pid}.tmp`;
-  const current = await fs.stat(target).catch(() => null);
-  await fs.writeFile(tmp, JSON.stringify(invites, null, 2), { mode: 0o600 });
-  if (current) await fs.chown(tmp, current.uid, current.gid).catch(() => {});
-  await fs.chmod(tmp, current ? current.mode & 0o777 : 0o600);
-  await fs.rename(tmp, target);
+  // Codes are credentials, so a new file is owner-only. An existing one is
+  // written in place, which keeps its mode and owner: the CLI may run as
+  // another user than the server.
+  await fs.writeFile(getInvitesPath(), JSON.stringify(invites, null, 2), { mode: 0o600 });
 }
 
 /**
@@ -173,7 +167,8 @@ function inviteError(invites, code) {
  * @returns {Promise<{valid: boolean, error?: string}>}
  */
 export async function checkInvite(code) {
-  const error = inviteError(await loadInvites(), code);
+  // Under the lock, so it never reads a file that is half written.
+  const error = inviteError(await withInvitesLock(loadInvites), code);
   return error ? { valid: false, error } : { valid: true };
 }
 

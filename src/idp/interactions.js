@@ -576,7 +576,15 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
     return reply.type('text/html').send(registerPage(uid, 'Passwords do not match', null, inviteOnly, ctx));
   }
 
+  // One sign-up per name at a time, here and on POST /.pods. The rollback
+  // below could otherwise remove a pod another request just made.
+  return storage.withLock(`/${username}`, () =>
+    registerAccount(request, reply, { username, password, invite, uid, issuer, inviteOnly, ctx }));
+}
+
+async function registerAccount(request, reply, { username, password, invite, uid, issuer, inviteOnly, ctx }) {
   let inviteUsed = false;
+  let podStarted = false;
   try {
     // Build URLs. WebID is the JSON-LD profile with an #me fragment.
     const subdomainsEnabled = request.subdomainsEnabled;
@@ -610,6 +618,7 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
     }
 
     // Create pod structure
+    podStarted = true;
     await createPodStructure(username, webId, podUri, issuer, 0,
       { provisionKeys: request.provisionKeys === true });
 
@@ -620,7 +629,8 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
       webId,
       podName: username,
     });
-    inviteUsed = false; // spent on a real account, not to be given back
+    // The account is real from here on: keep its pod and the invite use.
+    podStarted = inviteUsed = false;
 
     request.log.info({ username, webId }, 'Account and pod created');
 
@@ -632,6 +642,7 @@ export async function handleRegisterPost(request, reply, issuer, inviteOnly = fa
     }
   } catch (err) {
     request.log.error(err, 'Registration error');
+    if (podStarted) await storage.remove(`/${username}/`);
     if (inviteUsed) await releaseInvite(invite);
     return reply.type('text/html').send(registerPage(uid, err.message, null, inviteOnly, ctx));
   }
