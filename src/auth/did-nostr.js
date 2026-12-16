@@ -95,6 +95,7 @@ const DEFAULT_MAX_BYTES = 1 * 1024 * 1024; // 1 MB — DID docs / WebID profiles
  */
 export async function fetchWithRedirectGuard(initialUrl, {
   accept,
+  headers = {},
   timeout = DEFAULT_FETCH_TIMEOUT_MS,
   maxBytes = DEFAULT_MAX_BYTES,
   _validateUrl = validateExternalUrl,
@@ -119,7 +120,7 @@ export async function fetchWithRedirectGuard(initialUrl, {
     let res;
     try {
       res = await fetch(currentUrl, {
-        headers: accept ? { Accept: accept } : {},
+        headers: { ...headers, ...(accept && { Accept: accept }) },
         redirect: 'manual',
         signal: controller.signal,
       });

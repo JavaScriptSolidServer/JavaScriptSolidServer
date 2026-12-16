@@ -11,10 +11,13 @@ import {
   acceptFollowing
 } from '../store.js'
 import { getKeyId } from '../keys.js'
+import { deliver } from '../deliver.js'
+import { fetchWithRedirectGuard } from '../../auth/did-nostr.js'
 
 /**
  * Fetch remote actor. Not cached: an old copy would lock out a server that has
- * changed its key.
+ * changed its key. The URL comes from the sender, so the fetch is guarded: no
+ * private addresses, and limits on redirects, time and size.
  * @param {string} id - Actor URL
  * @param {object} log - Logger instance (optional)
  * @returns {Promise<object|null>} Actor object or null
@@ -24,18 +27,16 @@ async function fetchActor(id, log) {
   const fetchUrl = id.replace(/#.*$/, '')
 
   try {
-    const response = await fetch(fetchUrl, {
-      headers: {
-        'Accept': 'application/activity+json',
-        'User-Agent': 'JSS/1.0 (+https://github.com/JavaScriptSolidServer/JavaScriptSolidServer)'
-      }
+    const { status, body } = await fetchWithRedirectGuard(fetchUrl, {
+      accept: 'application/activity+json',
+      headers: { 'User-Agent': 'JSS/1.0 (+https://github.com/JavaScriptSolidServer/JavaScriptSolidServer)' }
     })
-    if (!response.ok) {
-      if (log) log.warn(`Actor fetch failed: ${response.status} ${response.statusText} for ${fetchUrl}`)
+    if (status < 200 || status >= 300) {
+      if (log) log.warn(`Actor fetch failed: ${status} for ${fetchUrl}`)
       return null
     }
 
-    return await response.json()
+    return JSON.parse(body)
   } catch (err) {
     if (log) log.error(`Actor fetch error for ${fetchUrl}: ${err.message}`)
     return null
@@ -214,7 +215,7 @@ async function handleFollow(activity, followerActor, actorId, profileUrl, keypai
   const accept = outbox.createAccept(actorId, activity)
 
   try {
-    await outbox.send({
+    await deliver({
       activity: accept,
       inbox: followerActor.inbox,
       privateKey: keypair.privateKey,

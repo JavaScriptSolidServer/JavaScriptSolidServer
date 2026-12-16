@@ -8,7 +8,7 @@ import assert from 'node:assert';
 import { startTestServer, stopTestServer, createTestPod } from './helpers.js';
 import { createToken } from '../src/auth/token.js';
 import { auth } from 'microfed';
-import { getPosts, getFollowers, getActivities } from '../src/ap/store.js';
+import { getPosts, getFollowers, getActivities, addFollower, removeFollower } from '../src/ap/store.js';
 
 const ISSUER = 'http://pod.test/';
 const STRANGER = 'https://stranger.example/profile/card.jsonld#me';
@@ -39,6 +39,21 @@ for (const [label, singleUserName, owner] of [
       const res = await fetch(`${baseUrl}/profile/card.jsonld/outbox`);
       assert.strictEqual(res.status, 200);
       assert.ok((await res.json()).orderedItems.some(i => i.object.content === 'from the owner'));
+    });
+
+    it('delivers to followers, but not to a private address', async (t) => {
+      const inboxes = ['https://remote.example/inbox', 'http://10.0.0.5/inbox', 'http://localhost:1/inbox'];
+      inboxes.forEach((inbox, i) => addFollower(`https://remote.example/${i}`, inbox));
+      t.after(() => inboxes.forEach((_, i) => removeFollower(`https://remote.example/${i}`)));
+      const contacted = [];
+      const realFetch = globalThis.fetch;
+      t.mock.method(globalThis, 'fetch', async (url, init) => {
+        if (String(url).startsWith(baseUrl)) return realFetch(url, init);
+        contacted.push(String(url));
+        return new Response(null, { status: 202 });
+      });
+      assert.strictEqual((await post(baseUrl, 'to followers', createToken(owner, 3600))).status, 201);
+      assert.deepStrictEqual(contacted, [inboxes[0]]);
     });
 
     it('asks an anonymous client to authenticate', async () => {
@@ -81,12 +96,14 @@ describe('ActivityPub inbox', () => {
   let baseUrl;
   let remote;    // url -> document served by the stand-in remote servers
   let delivered; // urls JSS posted to
+  let requests;  // every [url, init] JSS sent out
   const realFetch = globalThis.fetch;
 
   before(async () => {
     ({ baseUrl } = await startTestServer({ activitypub: true }));
     globalThis.fetch = async (url, init) => {
       if (String(url).startsWith(baseUrl)) return realFetch(url, init);
+      requests.push([String(url), init]);
       if (init?.method === 'POST') {
         delivered.push(String(url));
         return new Response(null, { status: 202 });
@@ -102,6 +119,7 @@ describe('ActivityPub inbox', () => {
   beforeEach(() => {
     remote = { [ALICE]: actorDoc(ALICE), [MALLORY]: actorDoc(MALLORY) };
     delivered = [];
+    requests = [];
   });
 
   let n = 0;
@@ -201,5 +219,34 @@ describe('ActivityPub inbox', () => {
       assert.ok(!follows(ALICE));
     }
     assert.strictEqual(await send(message('Like', ALICE), ALICE), 202, 'the real one still works');
+  });
+
+  it('does not contact a private address to look up a sender', async () => {
+    for (const host of ['localhost:1', '127.0.0.1:1', '10.0.0.5', '192.168.1.5', '169.254.169.254']) {
+      const keyId = `http://${host}/users/alice#main-key`;
+      assert.strictEqual(await send(message('Follow', ALICE), ALICE, { keyId }), 401);
+      assert.deepStrictEqual(requests, [], host);
+    }
+  });
+
+  it('does not deliver to a private address', async () => {
+    remote[ALICE].inbox = 'http://10.0.0.5/inbox';
+    assert.strictEqual(await send(message('Follow', ALICE), ALICE), 202);
+    assert.deepStrictEqual(delivered, []);
+  });
+
+  it('limits the size of a sender document', async () => {
+    remote[ALICE].summary = 'x'.repeat(2 * 1024 * 1024);
+    assert.strictEqual(await send(message('Like', ALICE), ALICE), 401);
+  });
+
+  it('has a time limit and does not follow redirects blindly', async () => {
+    assert.strictEqual(await send(message('Follow', ALICE), ALICE), 202);
+    assert.deepStrictEqual(requests.map(([url]) => url), [ALICE, `${ALICE}/inbox`]);
+    for (const [url, init] of requests) {
+      assert.ok(init.signal instanceof AbortSignal, url);
+      assert.strictEqual(init.redirect, 'manual', url);
+    }
+    assert.match(requests[0][1].headers['User-Agent'], /^JSS/);
   });
 });

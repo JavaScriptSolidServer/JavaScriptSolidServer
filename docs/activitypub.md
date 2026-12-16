@@ -27,6 +27,8 @@ jss start --activitypub --ap-username alice --ap-display-name "Alice" --ap-summa
 4. **Accept**: JSS auto-accepts follows and sends Accept back
 5. **Delivery**: Posts are signed with HTTP Signatures and delivered to follower inboxes
 
+JSS does not contact servers on localhost or a private network, so two servers on a LAN cannot federate with each other.
+
 ### Identity Linking
 
 Your WebID (`/profile/card#me`) becomes your ActivityPub Actor. Link to Nostr identity:
