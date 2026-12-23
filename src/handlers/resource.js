@@ -1259,6 +1259,13 @@ export async function handleOptions(request, reply) {
 // time, through the same queue and lock as PUT and DELETE (see serialised above).
 export async function handlePatch(request, reply) {
   const { storagePath } = getRequestPaths(request);
+  // As in handlePut: answer If-Match on a missing resource before taking the
+  // lock, so a failed PATCH never creates the folder the lock file lives in.
+  const ifMatchEarly = request.headers['if-match'];
+  if (ifMatchEarly && !await storage.stat(storagePath)) {
+    const check = checkIfMatch(ifMatchEarly, null);
+    if (!check.ok) return reply.code(check.status).send({ error: check.error });
+  }
   return serialised(storagePath, reply, () => applyPatchRequest(request, reply));
 }
 
@@ -1291,14 +1298,22 @@ async function applyPatchRequest(request, reply) {
   const stats = await storage.stat(storagePath);
   const resourceExists = !!stats;
 
-  // Check If-Match header (for safe updates) - only if resource exists
-  if (resourceExists) {
-    const ifMatch = request.headers['if-match'];
-    if (ifMatch) {
-      const check = checkIfMatch(ifMatch, stats.etag);
-      if (!check.ok) {
-        return reply.code(check.status).send({ error: check.error });
-      }
+  // Check If-Match header (for safe updates). On a resource that doesn't
+  // exist yet If-Match is false, so the patch must not create it (#687).
+  const ifMatch = request.headers['if-match'];
+  if (ifMatch) {
+    const check = checkIfMatch(ifMatch, resourceExists ? stats.etag : null);
+    if (!check.ok) {
+      return reply.code(check.status).send({ error: check.error });
+    }
+  }
+
+  // Check If-None-Match header (If-None-Match: * = only create, never change)
+  const ifNoneMatch = request.headers['if-none-match'];
+  if (ifNoneMatch) {
+    const check = checkIfNoneMatchForWrite(ifNoneMatch, resourceExists ? stats.etag : null);
+    if (!check.ok) {
+      return reply.code(check.status).send({ error: check.error });
     }
   }
 

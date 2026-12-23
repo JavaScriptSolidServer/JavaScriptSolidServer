@@ -39,14 +39,18 @@ describe('file ETag', () => {
 
   it('changes for a same-size replacement with the old modified time restored', async () => {
     const file = path.join(TEST_ROOT, 'replaced.txt');
+    // A whole-second time converts exactly, so both versions end up with the
+    // very same mtime (a millisecond Date can round down by 1 ms on the way).
+    const fixed = new Date('2020-01-01T00:00:00Z');
     await fs.writeFile(file, 'abcdefghij');
-    const before = await fs.stat(file);
-    const oldTag = (await stat('/replaced.txt')).etag;
+    await fs.utimes(file, fixed, fixed);
+    const before = await stat('/replaced.txt');
+    const oldTag = before.etag;
 
     // Let the clock move on, so the system gives the new version a new ctime.
     await new Promise((resolve) => setTimeout(resolve, 20));
     await fs.writeFile(file, '0123456789');
-    await fs.utimes(file, before.atime, before.mtime);
+    await fs.utimes(file, fixed, fixed);
 
     const after = await stat('/replaced.txt');
     assert.strictEqual(after.mtime.getTime(), before.mtime.getTime());

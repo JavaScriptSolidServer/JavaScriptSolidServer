@@ -247,4 +247,119 @@ describe('Conditional Requests', () => {
       assertStatus(res, 412);
     });
   });
+
+  describe('If-Match on PATCH to a missing resource (#687)', () => {
+    const patch = `
+      @prefix solid: <http://www.w3.org/ns/solid/terms#>.
+      _:patch a solid:InsertDeletePatch;
+        solid:inserts { <#a> <http://example.org/b> "c" }.
+    `;
+    const send = (path, headers = {}) => request(path, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'text/n3', ...headers },
+      body: patch,
+      auth: 'condtest'
+    });
+
+    it('should return 412 and not create the resource', async () => {
+      const path = '/condtest/public/patch-missing-tag.ttl';
+      assertStatus(await send(path, { 'If-Match': '"abc"' }), 412);
+      assertStatus(await request(path, { auth: 'condtest' }), 404);
+    });
+
+    it('should not create a missing folder either', async () => {
+      assertStatus(await send('/condtest/public/patch-newdir/x.ttl', { 'If-Match': '"abc"' }), 412);
+      assertStatus(await request('/condtest/public/patch-newdir/', { auth: 'condtest' }), 404);
+    });
+
+    it('should return 412 for If-Match: * as well', async () => {
+      const path = '/condtest/public/patch-missing-star.ttl';
+      assertStatus(await send(path, { 'If-Match': '*' }), 412);
+      assertStatus(await request(path, { auth: 'condtest' }), 404);
+    });
+
+    it('should still create the resource without If-Match', async () => {
+      assertStatus(await send('/condtest/public/patch-missing-none.ttl'), 201);
+    });
+
+    it('If-None-Match: * creates a missing resource', async () => {
+      assertStatus(await send('/condtest/public/patch-inm-new.ttl', { 'If-None-Match': '*' }), 201);
+    });
+
+    it('If-None-Match: * refuses to change an existing resource', async () => {
+      const path = '/condtest/public/patch-inm-existing.ttl';
+      assertStatus(await send(path), 201);
+      assertStatus(await send(path, { 'If-None-Match': '*' }), 412);
+    });
+  });
+
+  describe('Writes with a view tag (#692)', () => {
+    const htmlTag = (etag) => etag.replace(/"$/, '-html"');
+    const create = async (path) => {
+      await request(path, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/ld+json' },
+        body: JSON.stringify({ '@id': '#a', 'http://example.org/v': 1 }),
+        auth: 'condtest'
+      });
+      return (await request(path)).headers.get('ETag');
+    };
+    const put = (path, headers) => request(path, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/ld+json', ...headers },
+      body: JSON.stringify({ '@id': '#a', 'http://example.org/v': 2 }),
+      auth: 'condtest'
+    });
+
+    it('PUT with the -html tag of the current resource succeeds', async () => {
+      const path = '/condtest/public/view-put.json';
+      const etag = await create(path);
+      assertStatus(await put(path, { 'If-Match': htmlTag(etag) }), 204);
+    });
+
+    it('PUT with the -html tag of an old version is refused', async () => {
+      const path = '/condtest/public/view-put-old.json';
+      const etag = await create(path);
+      await put(path, {});
+      assertStatus(await put(path, { 'If-Match': htmlTag(etag) }), 412);
+    });
+
+    it('PATCH with the -html tag succeeds', async () => {
+      const path = '/condtest/public/view-patch.json';
+      const etag = await create(path);
+      const res = await request(path, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'text/n3', 'If-Match': htmlTag(etag) },
+        body: `@prefix solid: <http://www.w3.org/ns/solid/terms#>.
+          _:p a solid:InsertDeletePatch; solid:inserts { <#a> <http://example.org/w> "x" }.`,
+        auth: 'condtest'
+      });
+      assertStatus(res, 204);
+    });
+
+    it('DELETE with the -html tag succeeds', async () => {
+      const path = '/condtest/public/view-delete.json';
+      const etag = await create(path);
+      const res = await request(path, { method: 'DELETE', headers: { 'If-Match': htmlTag(etag) }, auth: 'condtest' });
+      assert.ok(res.status >= 200 && res.status < 300, `expected 2xx, got ${res.status}`);
+    });
+
+    it('If-None-Match on PUT with the -html tag of the current resource is refused', async () => {
+      const path = '/condtest/public/view-inm.json';
+      const etag = await create(path);
+      assertStatus(await put(path, { 'If-None-Match': htmlTag(etag) }), 412);
+    });
+
+    it('GET still compares the exact tag: the -html tag does not give a 304 for JSON-LD', async () => {
+      const path = '/condtest/public/view-get.json';
+      const etag = await create(path);
+      assertStatus(await request(path, { headers: { 'If-None-Match': htmlTag(etag) } }), 200);
+    });
+
+    it('a weak copy of the current tag is accepted on writes (#688)', async () => {
+      const path = '/condtest/public/view-weak.json';
+      const etag = await create(path);
+      assertStatus(await put(path, { 'If-Match': `W/${etag}` }), 204);
+    });
+  });
 });
