@@ -55,7 +55,7 @@ A minimal, fast, JSON-LD native Solid server for the agentic web.
 - **Mashlib / SolidOS UI** — Optional data browser (CDN, local, or ES module)
 - **Storage Quotas** — Per-user limits with CLI management
 - **Invite-Only Mode** — Controlled registration via invite codes
-- **SSL/TLS, CORS, Range Requests, Conditional Requests**
+- **SSL/TLS, CORS, Range Requests, [Conditional Requests](https://jss.live/docs/core-concepts/etags/)**
 
 ## Quick Start
 
