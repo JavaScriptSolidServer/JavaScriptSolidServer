@@ -24,12 +24,16 @@ export async function stat(urlPath) {
   const filePath = urlToPath(urlPath);
 
   try {
-    const stats = await fs.stat(filePath);
+    const stats = await fs.stat(filePath, { bigint: true });
+    // ctime is set by the system on every change and can't be put back the
+    // way mtime can (cp -p, rsync), so a replacement gets a new tag even when
+    // its size and mtime match the old version.
+    const validator = [stats.ino, stats.size, stats.mtimeNs, stats.ctimeNs].join(':');
     return {
       isDirectory: stats.isDirectory(),
-      size: stats.size,
+      size: Number(stats.size),
       mtime: stats.mtime,
-      etag: `"${crypto.createHash('md5').update(stats.mtime.toISOString() + stats.size).digest('hex')}"`
+      etag: `"${crypto.createHash('md5').update(validator).digest('hex')}"`
     };
   } catch {
     return null;
