@@ -101,6 +101,12 @@ describe('containerEtag()', () => {
     assert.strictEqual(plain, withHidden);
   });
 
+  it('a name with tabs and newlines cannot pass for two entries', () => {
+    const one = containerEtag([{ name: 'x\tf\t\t\ny', isDirectory: false }]);
+    const two = containerEtag([{ name: 'x', isDirectory: false }, { name: 'y', isDirectory: false }]);
+    assert.notStrictEqual(one, two);
+  });
+
   it('tells a file from a folder of the same name', () => {
     assert.notStrictEqual(
       containerEtag([{ name: 'x', isDirectory: false }]),

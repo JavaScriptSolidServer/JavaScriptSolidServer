@@ -62,7 +62,9 @@ export function encodePathSegment(name) {
 export function containerEtag(entries) {
   const lines = entries
     .filter(entry => !isHiddenEntry(entry.name))
-    .map(entry => [entry.name, entry.isDirectory ? 'd' : 'f', entry.size ?? '', entry.modified ?? ''].join('\t'))
+    // JSON escapes tabs and newlines, which file names may contain, so one
+    // entry can never read as two.
+    .map(entry => JSON.stringify([entry.name, entry.isDirectory ? 'd' : 'f', entry.size ?? '', entry.modified ?? '']))
     .sort();
   return `"${crypto.createHash('md5').update(lines.join('\n')).digest('hex')}"`;
 }
