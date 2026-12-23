@@ -1,7 +1,7 @@
 import * as storage from '../storage/filesystem.js';
 import { reserveQuota, updateQuotaUsage } from '../storage/quota.js';
 import { getAllHeaders, getNotFoundHeaders } from '../ldp/headers.js';
-import { generateContainerJsonLd, serializeJsonLd } from '../ldp/container.js';
+import { generateContainerJsonLd, serializeJsonLd, containerEtag } from '../ldp/container.js';
 import { isContainer, getContentType, isRdfContentType, getEffectiveUrlPath, safeJsonParse, getPodName } from '../utils/url.js';
 import { parsePatch, applyPatch } from '../patch/quads.js';
 import {
@@ -137,6 +137,17 @@ function getMashlibEtag(request, stats, storagePath) {
     ? stats.etag.replace(/"$/, '-html"')
     : stats.etag;
   return { willServeMashlib, effectiveEtag };
+}
+
+/**
+ * The tag GET gives a folder: its index.html's when there is one, otherwise
+ * its listing's (#318).
+ */
+async function folderEtag(storagePath) {
+  const indexPath = storagePath.endsWith('/') ? `${storagePath}index.html` : `${storagePath}/index.html`;
+  const indexStats = await storage.stat(indexPath);
+  if (indexStats) return indexStats.etag;
+  return containerEtag(await storage.listContainer(storagePath) || []);
 }
 
 /**
@@ -288,18 +299,22 @@ export async function handleGet(request, reply) {
       return reply.send(content);
     }
 
-    // No index.html, return JSON-LD container listing
+    // No index.html, return JSON-LD container listing. Its tag comes from
+    // what the listing shows (#318, #359), so read the folder first.
+    const entries = await storage.listContainer(storagePath);
+    const listingEtag = containerEtag(entries || []);
+    const listingViewEtag = willServeMashlib ? listingEtag.replace(/"$/, '-html"') : listingEtag;
+
     // Deferred 304 check for container listings (#456)
     if (ifNoneMatch) {
-      const check = checkIfNoneMatchForGet(ifNoneMatch, effectiveEtag);
+      const check = checkIfNoneMatchForGet(ifNoneMatch, listingViewEtag);
       if (!check.ok && check.notModified) {
-        reply.header('ETag', effectiveEtag);
+        reply.header('ETag', listingViewEtag);
         reply.header('Vary', getVaryHeader(connegEnabled, request.mashlibEnabled));
         return reply.code(304).send();
       }
     }
 
-    const entries = await storage.listContainer(storagePath);
     const jsonLd = generateContainerJsonLd(resourceUrl, entries || []);
 
     // Check if we should serve Mashlib data browser for containers
@@ -321,7 +336,7 @@ export async function handleGet(request, reply) {
         );
       const headers = getAllHeaders({
         isContainer: true,
-        etag: effectiveEtag,
+        etag: listingViewEtag,
         contentType: 'text/html',
         origin,
         resourceUrl,
@@ -357,7 +372,7 @@ export async function handleGet(request, reply) {
 
         const headers = getAllHeaders({
           isContainer: true,
-          etag: stats.etag,
+          etag: listingEtag,
           contentType: 'text/turtle',
           origin,
           resourceUrl,
@@ -376,7 +391,7 @@ export async function handleGet(request, reply) {
 
     const headers = getAllHeaders({
       isContainer: true,
-      etag: stats.etag,
+      etag: listingEtag,
       contentType: 'application/ld+json',
       origin,
       resourceUrl,
@@ -837,11 +852,15 @@ export async function handleHead(request, reply) {
       // Mirror GET: containers with index.html use the index file's ETag
       const indexStats = await storage.stat(indexPath);
       headEtag = indexStats?.etag || stats.etag;
-    } else if (shouldServeMashlib(request, request.mashlibEnabled, 'application/ld+json')) {
-      // Container listing via mashlib — suffix the ETag (#456)
-      headEtag = stats.etag.replace(/"$/, '-html"');
-      contentType = 'text/html';
-      isMashlibResponse = true;
+    } else {
+      // Mirror GET: the listing's tag comes from what it shows (#318, #359)
+      headEtag = containerEtag(await storage.listContainer(storagePath) || []);
+      if (shouldServeMashlib(request, request.mashlibEnabled, 'application/ld+json')) {
+        // Container listing via mashlib — suffix the ETag (#456)
+        headEtag = headEtag.replace(/"$/, '-html"');
+        contentType = 'text/html';
+        isMashlibResponse = true;
+      }
     }
   } else {
     const { willServeMashlib, effectiveEtag } = getMashlibEtag(request, stats, storagePath);
@@ -1189,10 +1208,11 @@ async function removeResource(request, reply, { storagePath, resourceUrl, notFou
   const stats = await storage.stat(storagePath);
   if (!stats) return notFound();
 
-  // Check If-Match header (for safe deletes)
+  // Check If-Match header (for safe deletes). A folder's tag is the one GET
+  // gives it: its index.html's, or its listing's (#318).
   const ifMatch = request.headers['if-match'];
   if (ifMatch) {
-    const check = checkIfMatch(ifMatch, stats.etag);
+    const check = checkIfMatch(ifMatch, stats.isDirectory ? await folderEtag(storagePath) : stats.etag);
     if (!check.ok) {
       return reply.code(check.status).send({ error: check.error });
     }
