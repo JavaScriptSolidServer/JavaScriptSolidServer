@@ -1291,14 +1291,13 @@ async function applyPatchRequest(request, reply) {
   const stats = await storage.stat(storagePath);
   const resourceExists = !!stats;
 
-  // Check If-Match header (for safe updates) - only if resource exists
-  if (resourceExists) {
-    const ifMatch = request.headers['if-match'];
-    if (ifMatch) {
-      const check = checkIfMatch(ifMatch, stats.etag);
-      if (!check.ok) {
-        return reply.code(check.status).send({ error: check.error });
-      }
+  // Check If-Match header (for safe updates). On a resource that doesn't
+  // exist yet If-Match is false, so the patch must not create it (#687).
+  const ifMatch = request.headers['if-match'];
+  if (ifMatch) {
+    const check = checkIfMatch(ifMatch, resourceExists ? stats.etag : null);
+    if (!check.ok) {
+      return reply.code(check.status).send({ error: check.error });
     }
   }
 
