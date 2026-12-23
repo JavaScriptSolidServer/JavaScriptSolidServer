@@ -267,6 +267,11 @@ describe('Conditional Requests', () => {
       assertStatus(await request(path, { auth: 'condtest' }), 404);
     });
 
+    it('should not create a missing folder either', async () => {
+      assertStatus(await send('/condtest/public/patch-newdir/x.ttl', { 'If-Match': '"abc"' }), 412);
+      assertStatus(await request('/condtest/public/patch-newdir/', { auth: 'condtest' }), 404);
+    });
+
     it('should return 412 for If-Match: * as well', async () => {
       const path = '/condtest/public/patch-missing-star.ttl';
       assertStatus(await send(path, { 'If-Match': '*' }), 412);
