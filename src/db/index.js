@@ -7,7 +7,7 @@
 
 import { connect, disconnect, findOne, upsertOne, deleteOne, listByPrefix } from './store.js';
 import { getAllHeaders, getNotFoundHeaders } from '../ldp/headers.js';
-import { generateContainerJsonLd, serializeJsonLd } from '../ldp/container.js';
+import { generateContainerJsonLd, serializeJsonLd, containerEtag } from '../ldp/container.js';
 import { checkIfMatch, checkIfNoneMatchForGet, checkIfNoneMatchForWrite } from '../utils/conditional.js';
 import { emitChange } from '../notifications/events.js';
 import { getWebIdFromRequestAsync } from '../auth/token.js';
@@ -101,7 +101,7 @@ async function handleDbGet(request, reply) {
     const jsonLd = generateContainerJsonLd(resourceUrl, entries);
     const content = serializeJsonLd(jsonLd);
 
-    const etag = `"container-${entries.length}"`;
+    const etag = containerEtag(entries);
 
     const ifNoneMatch = request.headers['if-none-match'];
     if (ifNoneMatch) {
@@ -156,7 +156,7 @@ async function handleDbHead(request, reply) {
 
   if (urlPath === '/db' || urlPath.endsWith('/')) {
     const entries = await listByPrefix(resourceUrl);
-    const etag = `"container-${entries.length}"`;
+    const etag = containerEtag(entries);
     const headers = getAllHeaders({
       isContainer: true, etag,
       contentType: 'application/ld+json',

@@ -5,6 +5,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert';
 import fs from 'fs-extra';
+import { containerEtag } from '../src/ldp/container.js';
 import {
   startTestServer,
   stopTestServer,
@@ -84,5 +85,26 @@ describe('Container ETags', () => {
     assertStatus(await request(dir, { method: 'DELETE', headers: { 'If-Match': '"stale"' }, auth: 'ctag' }), 412);
     const ok = await request(dir, { method: 'DELETE', headers: { 'If-Match': tag }, auth: 'ctag' });
     assert.ok(ok.status >= 200 && ok.status < 300, `expected 2xx, got ${ok.status}`);
+  });
+});
+
+describe('containerEtag()', () => {
+  it('changes when one visible child is swapped for another (same count)', () => {
+    const a = containerEtag([{ name: 'a.txt', isDirectory: false }]);
+    const b = containerEtag([{ name: 'b.txt', isDirectory: false }]);
+    assert.notStrictEqual(a, b);
+  });
+
+  it('ignores hidden entries and entry order', () => {
+    const plain = containerEtag([{ name: 'a.txt', isDirectory: false }, { name: 'sub', isDirectory: true }]);
+    const withHidden = containerEtag([{ name: 'sub', isDirectory: true }, { name: '.quota.json', isDirectory: false }, { name: 'a.txt', isDirectory: false }]);
+    assert.strictEqual(plain, withHidden);
+  });
+
+  it('tells a file from a folder of the same name', () => {
+    assert.notStrictEqual(
+      containerEtag([{ name: 'x', isDirectory: false }]),
+      containerEtag([{ name: 'x', isDirectory: true }])
+    );
   });
 });
