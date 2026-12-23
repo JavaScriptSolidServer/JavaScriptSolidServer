@@ -1301,6 +1301,15 @@ async function applyPatchRequest(request, reply) {
     }
   }
 
+  // Check If-None-Match header (If-None-Match: * = only create, never change)
+  const ifNoneMatch = request.headers['if-none-match'];
+  if (ifNoneMatch) {
+    const check = checkIfNoneMatchForWrite(ifNoneMatch, resourceExists ? stats.etag : null);
+    if (!check.ok) {
+      return reply.code(check.status).send({ error: check.error });
+    }
+  }
+
   const patchError = (e) => reply.code(e.status || 400).send({
     error: e.status === 409 ? 'Conflict' : 'Bad Request',
     message: e.message

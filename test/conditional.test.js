@@ -276,6 +276,16 @@ describe('Conditional Requests', () => {
     it('should still create the resource without If-Match', async () => {
       assertStatus(await send('/condtest/public/patch-missing-none.ttl'), 201);
     });
+
+    it('If-None-Match: * creates a missing resource', async () => {
+      assertStatus(await send('/condtest/public/patch-inm-new.ttl', { 'If-None-Match': '*' }), 201);
+    });
+
+    it('If-None-Match: * refuses to change an existing resource', async () => {
+      const path = '/condtest/public/patch-inm-existing.ttl';
+      assertStatus(await send(path), 201);
+      assertStatus(await send(path, { 'If-None-Match': '*' }), 412);
+    });
   });
 
   describe('Writes with a view tag (#692)', () => {
