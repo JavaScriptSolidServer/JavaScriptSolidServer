@@ -48,6 +48,50 @@ describe('Range Requests', () => {
     });
   });
 
+  describe('If-Range', () => {
+    it('should restart a changed download and resume with the current ETag', async () => {
+      const path = '/rangetest/public/if-range.bin';
+      const put = (body) => request(path, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body,
+        auth: 'rangetest'
+      });
+      const resume = (etag) => request(path, {
+        headers: { Range: 'bytes=5-', 'If-Range': etag }
+      });
+
+      await put('abcdefghij');
+      const original = await request(path);
+      const oldEtag = original.headers.get('ETag');
+      assert.ok(oldEtag);
+      await put('0123456789AB');
+
+      const stale = await resume(oldEtag);
+      assertStatus(stale, 200);
+      assert.strictEqual(stale.headers.get('Content-Range'), null);
+      assert.strictEqual(await stale.text(), '0123456789AB');
+
+      const current = await resume(stale.headers.get('ETag'));
+      assertStatus(current, 206);
+      assert.strictEqual(current.headers.get('Content-Range'), 'bytes 5-11/12');
+      assert.strictEqual(await current.text(), '56789AB');
+    });
+
+    it('should ignore Range for a weak ETag or an unverifiable date', async () => {
+      const path = '/rangetest/public/test.txt';
+      const etag = (await request(path)).headers.get('ETag');
+      for (const validator of [`W/${etag}`, 'Wed, 01 Jan 2020 00:00:00 GMT']) {
+        const res = await request(path, {
+          headers: { Range: 'bytes=5-', 'If-Range': validator }
+        });
+        assertStatus(res, 200);
+        assert.strictEqual(res.headers.get('Content-Range'), null);
+        assert.strictEqual(await res.text(), testContent);
+      }
+    });
+  });
+
   describe('Range header parsing', () => {
     it('should return 206 for valid range bytes=0-9', async () => {
       const res = await request('/rangetest/public/test.txt', {
