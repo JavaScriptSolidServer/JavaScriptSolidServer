@@ -2,6 +2,8 @@
  * Generate container representation as JSON-LD
  */
 
+import crypto from 'crypto';
+
 const LDP = 'http://www.w3.org/ns/ldp#';
 
 // Dotfiles allowed to appear in ldp:contains. Anything else starting with '.'
@@ -47,6 +49,22 @@ function isHiddenEntry(name) {
  */
 export function encodePathSegment(name) {
   return encodeURIComponent(name).replace(/%(3A|40|24|26|2B|2C|3B|3D)/g, (m) => decodeURIComponent(m));
+}
+
+/**
+ * ETag for a container listing, built from what the listing shows: each
+ * visible entry's name, kind, size and modified time (#318). Hidden entries
+ * are left out, as they are from the listing, so internal files changing
+ * don't change the tag (#359).
+ * @param {Array<{name: string, isDirectory: boolean, size?: number, modified?: string}>} entries
+ * @returns {string} quoted strong ETag
+ */
+export function containerEtag(entries) {
+  const lines = entries
+    .filter(entry => !isHiddenEntry(entry.name))
+    .map(entry => [entry.name, entry.isDirectory ? 'd' : 'f', entry.size ?? '', entry.modified ?? ''].join('\t'))
+    .sort();
+  return `"${crypto.createHash('md5').update(lines.join('\n')).digest('hex')}"`;
 }
 
 /**
