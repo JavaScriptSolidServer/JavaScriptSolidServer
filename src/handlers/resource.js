@@ -475,7 +475,12 @@ export async function handleGet(request, reply) {
   }
 
   // Handle Range requests for media files (video, audio, etc.)
-  const rangeHeader = request.headers.range;
+  // RFC 9110 §13.1.5: files have no Last-Modified validator, so only a
+  // matching strong ETag permits a conditional resume.
+  const ifRange = request.headers['if-range'];
+  const rangeHeader = ifRange === undefined || (ifRange.startsWith('"') && ifRange === stats.etag)
+    ? request.headers.range
+    : undefined;
   if (rangeHeader && !isRdfContentType(storedContentType)) {
     const range = parseRangeHeader(rangeHeader, stats.size);
 
